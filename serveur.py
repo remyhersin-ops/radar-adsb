@@ -53,6 +53,7 @@ FICHIERS = {
     "/repere.js": ("web/repere.js", "text/javascript; charset=utf-8"),
     "/types.js": ("web/types.js", "text/javascript; charset=utf-8"),
     "/instruments.js": ("web/instruments.js", "text/javascript; charset=utf-8"),
+    "/masse.js": ("web/masse.js", "text/javascript; charset=utf-8"),
     "/monde.js": ("web/monde.js", "text/javascript; charset=utf-8"),
     "/pistes.json": ("web/pistes.json", "application/json; charset=utf-8"),
     "/fond.json": ("web/fond.json", "application/json; charset=utf-8"),
@@ -327,8 +328,18 @@ def sur_la_route(route, lat, lon):
     return any(km(a, (lat, lon)) + km((lat, lon), b) <= 1.15 * km(a, b) + 100 for a, b in zip(points, points[1:]))
 
 
-def alleger(trafic, centre, rayon, choisi, fiches=None):
-    """N'envoie que ce que l'écran montre : l'antenne locale, et les autres sources dans la portée choisie.
+def lire_vue(saisie):
+    """(sud, ouest, nord, est) en degrés, ou None."""
+    try:
+        vue = [float(v) for v in saisie.split(",")]
+    except ValueError:
+        return None
+    return vue if len(vue) == 4 and all(map(math.isfinite, vue)) else None
+
+
+def alleger(trafic, centre, rayon, choisi, fiches=None, vue=None):
+    """N'envoie que ce que l'écran montre : l'antenne locale, et les autres sources dans la portée choisie
+    ou dans la vue (sud, ouest, nord, est) quand on regarde ailleurs.
 
     Les mesures techniques d'un avion du flux agrégé ne partent que s'il est sélectionné.
     """
@@ -337,7 +348,8 @@ def alleger(trafic, centre, rayon, choisi, fiches=None):
     for a in tous:
         if a["source"] != "locale" and a["hex"] != choisi:
             km = eloignement_km(a, centre)
-            if rayon is not None and (km is None or km > rayon):
+            dans_vue = vue and a["position_recente"] and vue[0] <= a["lat"] <= vue[2] and vue[1] <= a["lon"] <= vue[3]
+            if not dans_vue and (rayon is not None or vue) and (km is None or rayon is None or km > rayon):
                 continue
             a["tech"] = {}
         a["remarquable"] = fiches.genre(a["hex"]) if fiches else None
@@ -637,7 +649,8 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                     rayon = float(demande["rayon"][0])
                 except (KeyError, ValueError):
                     rayon = None
-                self._json({**alleger(fusionner(sources), carte.get("centre"), rayon, demande.get("choisi", [""])[0], fiches),
+                self._json({**alleger(fusionner(sources), carte.get("centre"), rayon, demande.get("choisi", [""])[0], fiches,
+                                      lire_vue(demande.get("vue", [""])[0])),
                             "qnh": carnet.qnh(time.time()) if carnet else None})
             elif chemin == "/api/station":
                 self._json(etat_station(sources, carnet))

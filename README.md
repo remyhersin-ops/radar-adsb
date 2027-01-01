@@ -20,7 +20,7 @@ La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pa
 ## Ce que montrent les pages
 
 - **Carte** : l'avion choisi laisse la trace de sa dernière heure, avec son profil vertical. Sous 5 000 ft et à moins de 150 km, l'altitude est corrigée avec la pression de l'aéroport ; au-dessus, elle est donnée en niveau de vol.
-- **Monde** : la carte couvre le monde entier, sans service extérieur. En zoomant, les aéroports puis leurs pistes apparaissent, avec leurs numéros. Les avions restent ceux que les sources reçoivent.
+- **Monde** : la carte couvre le monde entier, sans service extérieur. En zoomant, les aéroports puis leurs pistes apparaissent, avec leurs numéros. En dézoomant ou en s’éloignant de chez soi, tous les avions du flux agrégé s’affichent, sans tenir compte de la portée choisie.
 - **Carnet** : les jours de passage de chaque avion, conservés sans limite, et un bilan par mois.
 - **Aéroport** : une approche suivie d'une remontée dans les 4 minutes est une remise de gaz, ou un toucher si l'avion a été vu au sol. La part de chaque piste et ses changements portent sur 30 jours.
 

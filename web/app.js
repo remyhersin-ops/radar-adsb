@@ -76,7 +76,9 @@ const FILTRES = {
 };
 /* La portée choisie masque ce qui est plus loin. Sans position, seul ce que l'antenne locale reçoit est gardé. */
 const limite = () => $("portee").value === "tout" ? Infinity : portee;
-const aPortee = (a) => a.km === null ? a.source === "locale" || limite() === Infinity : a.km <= limite();
+/* Quand on part voir ailleurs, en dézoomant ou en s'éloignant de chez soi, la portée ne cache plus rien. */
+const ailleurs = () => !cadree && (carte.getZoom() < 6 || (centre !== null && !carte.getBounds().pad(.5).contains(centre)));
+const aPortee = (a) => a.km === null ? a.source === "locale" || limite() === Infinity : a.km <= limite() || ailleurs();
 function garde(a) {
   if (a.hex !== choisi && !aPortee(a)) return false;
   const f = $("filtre").value;
@@ -430,6 +432,7 @@ function mouvement() {
       if (t.length) m.vecteur.setLatLngs([p, avancer({ ...a, lat: p[0], lon: p[1] }, 60 * $("vecteurs").value)]);
       if (a.hex === choisi && a.vario_ft_min && a.altitude_ft !== null) $("f-ecran").innerHTML = Instruments.dessiner({ ...a, altitude_ft: lue(a) + a.vario_ft_min / 60 * s });
     }
+    Masse.avancer();
     Trace.avancer();
   }
   setTimeout(mouvement, marqueurs.size > 80 ? 1000 : 250);
@@ -476,9 +479,10 @@ function liste(visibles) {
 function dessinerCarte(poses = tous.filter((a) => a.position_recente && garde(a))) {
   const cadre = carte.getBounds().pad(.15);
   const dessines = poses.filter((a) => cadre.contains([a.lat, a.lon]));
-  const hexs = new Set(dessines.map((a) => a.hex));
+  const seuls = Masse.trier(dessines);
+  const hexs = new Set(seuls.map((a) => a.hex));
   for (const hex of [...marqueurs.keys()]) if (!hexs.has(hex)) retirer(hex);
-  dessines.forEach(dessiner);
+  seuls.forEach(dessiner);
   placerEtiquettes();
 }
 /* Sur téléphone, les filtres sont repliés : le bouton dit combien sont actifs, pour ne pas chercher des avions masqués. */
@@ -639,8 +643,14 @@ async function lireJSON(url) {
    puis on trie ici : ma position ne quitte pas l'appareil. */
 function adresseAvions() {
   const p = new URLSearchParams();
-  if (maison && limite() !== Infinity) {
-    const km = Math.max(50, limite()) + 2;
+  const large = ailleurs() || limite() === Infinity;
+  if (large) {
+    // Loin de chez soi, seuls les avions de la vue sont demandés, arrondis au degré.
+    const v = carte.getBounds().pad(.15);
+    p.set("vue", [Math.floor(v.getSouth()), Math.floor(v.getWest()), Math.ceil(v.getNorth()), Math.ceil(v.getEast())].join());
+  }
+  if (maison) {
+    const km = large ? 100 : Math.max(50, limite()) + 2;
     p.set("rayon", centre === maison ? km : Math.ceil((km + carte.distance(maison, centre) / 1000) / 50) * 50);
   }
   if (choisi) p.set("choisi", choisi);
@@ -678,7 +688,8 @@ async function actualiser(unique) {
       else if (page === "station") await station().catch(() => {});
     }
   }
-  if (unique !== true) setTimeout(actualiser, 2000);
+  // Une vue large porte des centaines d'avions, qui n'y bougent presque pas.
+  if (unique !== true) setTimeout(actualiser, carte.getZoom() < 6 ? 5000 : 2000);
 }
 
 async function demarrer() {
@@ -711,12 +722,17 @@ async function demarrer() {
   new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); Monde.borner(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
   // Un zoom ou un déplacement à la main change la vue, pas la portée choisie.
   carte.on("zoomstart dragstart", () => { cadree = false; });
-  carte.on("moveend", () => dessinerCarte());
+  let arret;
+  carte.on("moveend", () => {
+    dessinerCarte();
+    clearTimeout(arret);
+    if (page === "carte" && (ailleurs() || limite() === Infinity)) arret = setTimeout(() => actualiser(true), 250);
+  });
   $("portee").onchange = (e) => choisirPortee(e.target.value);
   $("vecteurs").onchange = $("filtre").onchange = $("couleurs").onchange = $("recherche").oninput = afficher;
   $("plus").onclick = () => carte.zoomIn();
   $("moins").onclick = () => carte.zoomOut();
-  $("centrer").onclick = () => centre ? cadrer(portee) : null;
+  $("centrer").onclick = () => { if (centre) { cadrer(portee); afficher(); } };
   $("monde").onclick = Monde.voir;
   $("cercles").onclick = (e) => { cercles = !cercles; e.currentTarget.setAttribute("aria-pressed", cercles); dessinerCercles(); };
   reglerAltitudes();

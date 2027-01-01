@@ -99,6 +99,17 @@ class Divers(unittest.TestCase):
         self.assertEqual([(a["hex"], bool(a["tech"])) for a in r["avions"]], [("aaaaaa", True), ("bbbbbb", False), ("dddddd", True)])
         self.assertEqual((r["total"], [s["avions"] for s in r["sources"]]), (4, [1, 3]))
         self.assertEqual(len(serveur.alleger(trafic(), [50, 3], None, "")["avions"]), 4)
+        # Ailleurs dans le monde : ceux de la vue, en plus de l'antenne et de ce qui passe près de la maison.
+        loin = lambda vue: [a["hex"] for a in serveur.alleger(trafic(), [50, 3], 100, "", None, serveur.lire_vue(vue))["avions"]]
+        self.assertEqual(loin("53.5,-10,60,10"), ["aaaaaa", "bbbbbb", "dddddd"])
+        self.assertEqual(loin("20,-130,50,-60"), ["aaaaaa", "bbbbbb"])
+        for faux in ("", "1,2,3", "a,b,c,d", "nan,0,1,1"):
+            self.assertIsNone(serveur.lire_vue(faux))
+
+    def test_flux_mondial(self):
+        # Le décodeur ne doit écarter aucune position du flux agrégé : la moitié du tour de la Terre fait 10 800 milles.
+        service = (serveur.RACINE / "radar-readsb.service").read_text()
+        self.assertGreater(int(service.split("--max-range=")[1].split()[0]), 10800)
 
 
 class Memoire(unittest.TestCase):
