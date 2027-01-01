@@ -387,3 +387,31 @@ body.pose .avion { pointer-events: none !important; }
 #st-sure .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (min-width: 900px) and (max-height: 760px) { #repere { grid-column: auto; } .reglages { grid-template-columns: minmax(280px, 1.6fr) repeat(4, minmax(0, 1fr)); } #repere button { min-height: 30px; font-size: 13px; } }
 @media (min-width: 900px) and (max-width: 1290px) and (max-height: 760px) { .reglages label { display: block; padding: 3px 8px 0; font-size: 11px; } .reglages select { padding: 0; min-height: 22px; font-size: 13px; } #repere button { white-space: nowrap; padding: 0 6px; } }
+
+/* Profil du vol, passages, bilan, vue de la tour */
+#f-profil h3, .calendrier h3, .tour h3 { font-size: 14px; margin: 14px 0 6px; }
+#f-profil svg, .calendrier svg { display: block; width: 100%; height: auto; font: 600 12px system-ui, sans-serif; fill: var(--texte); }
+#f-profil .base { stroke: var(--trait); } #f-profil .doux, .calendrier text { fill: var(--doux); font-size: 11px; font-weight: 500; }
+.calendrier svg { max-width: 460px; } .calendrier rect { fill: var(--creux); stroke: var(--trait); } .calendrier rect.vu { fill: var(--accent); stroke: var(--accent); }
+.calendrier p { font-size: 13px; color: var(--doux); margin-top: 4px; }
+#c-bilan { display: grid; gap: 12px; } #c-bilan h2 { font-size: 17px; margin-top: 4px; }
+#c-bilan .tete { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; } #c-bilan .tete select { min-height: 42px; padding: 0 12px; font-size: 16px; font-weight: 700; } #c-bilan .tete p { flex: 1 1 240px; color: var(--doux); }
+#c-bilan .secteur { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 84px; } .secteur span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tour { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 4px 24px; align-items: start; }
+#a-tour h2 span { font-size: 13px; font-weight: 500; color: var(--doux); } #a-tour h3 { margin-top: 8px; } #a-tour .vide { padding: 6px 0; font-size: 13px; }
+#a-parts-note { font-size: 13px; color: var(--doux); margin-top: 4px; }
+#a-changements li:not(.vide) { display: flex; justify-content: space-between; gap: 12px; min-height: 32px; align-items: center; font-weight: 700; } #a-changements small { font-size: 13px; font-weight: 400; color: var(--doux); }
+
+/* Filtres repliés sur téléphone : la hauteur va à la carte. */
+#replier { display: none; }
+@media (max-width: 600px) {
+  #replier { display: block; min-height: 44px; font-weight: 600; } #replier.actif { background: var(--choix); color: var(--accent); border-color: var(--accent); }
+  .cadre:not(.deplie) .repli { display: none; }
+  .reglages label:not(.repli) { display: flex; align-items: center; padding: 2px 10px; } .reglages label:not(.repli) select { min-height: 38px; }
+  header { gap: 6px 10px; padding-bottom: 6px; } h1 { font-size: 22px; } #sources { display: none; }
+  #etat[data-etat="partiel"] ~ #sources, #etat[data-etat="coupee"] ~ #sources { display: block; }
+  .stats div { display: flex; flex-direction: column-reverse; padding: 4px 9px; border-radius: 10px; } .stats strong { font-size: 17px; } .stats span { font-size: 11px; white-space: nowrap; }
+  #repere button { min-height: 34px; }
+  body[data-page="carte"] .zone, body:not([data-page]) .zone { height: clamp(340px, calc(100dvh - 330px), 620px); }
+}
+.leaflet-container path.trace { stroke-width: 4; stroke-opacity: .9; }

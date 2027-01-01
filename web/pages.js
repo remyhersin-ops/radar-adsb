@@ -34,6 +34,28 @@ function cartePhoto(a, titre, detail, badge, coin) {
   return li;
 }
 
+/* Les jours où un avion est passé, une case par jour sur 18 semaines. */
+function calendrier(z, jours) {
+  if (!jours?.length) return;
+  const vus = new Set(jours), cle = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const SEMAINES = 18, fin = new Date(), d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() - (d.getDay() + 6) % 7 - 7 * (SEMAINES - 1));
+  let cases = "", moisTexte = "", mois = -1;
+  for (let s = 0; s < SEMAINES; s++) {
+    const suite = new Date(d); suite.setDate(suite.getDate() + 7);
+    // Un mois qui ne commence qu'à la colonne suivante garde la place pour son nom.
+    if (d.getMonth() !== mois && s < SEMAINES - 1 && (s || suite.getMonth() === d.getMonth())) { mois = d.getMonth(); moisTexte += `<text x="${26 + s * 18}" y="10">${d.toLocaleDateString("fr-FR", { month: "short" })}</text>`; }
+    for (let j = 0; j < 7; j++, d.setDate(d.getDate() + 1)) if (d <= fin || cle(d) === cle(fin)) {
+      const vu = vus.has(cle(d));
+      cases += `<rect x="${26 + s * 18}" y="${16 + j * 15}" width="15" height="12" rx="3"${vu ? ' class="vu"' : ""}><title>${d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}${vu ? " : passé" : ""}</title></rect>`;
+    }
+  }
+  const b = ajouter(z, "div", undefined, "calendrier"), depuis = new Date(jours[0] + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  b.innerHTML = `<h3>Ses passages</h3><svg viewBox="0 0 352 120" role="img" aria-label="Passé ${jours.length} jour${jours.length > 1 ? "s" : ""} depuis le ${depuis}">${moisTexte}<text x="0" y="26">lun.</text><text x="0" y="116">dim.</text>${cases}</svg>`;
+  ajouter(b, "p", jours.length > 1 ? `Passé ${nf(jours.length)} jours différents depuis le ${depuis}.` : `Passé un seul jour, le ${depuis}.`);
+}
+
 /* Replay */
 const Replay = (() => {
   const heures = new Map(), traces = new Map();
@@ -157,10 +179,56 @@ const Replay = (() => {
   };
 })();
 
+/* Barres horizontales : [nom, valeur, texte]. */
+function barres(z, l) {
+  const max = Math.max(1, ...l.map(([, v]) => v));
+  for (const [n, v, texte] of l) {
+    const d = ajouter(z, "div", undefined, "secteur");
+    ajouter(d, "span", n);
+    ajouter(ajouter(d, "span"), "i").style.width = `${v / max * 100}%`;
+    ajouter(d, "span", texte);
+  }
+}
+
 /* Carnet de spotter */
 const PageCarnet = (() => {
   let avions = [], vue = "avions", filtre = null, limite = 60;
   const aujourdhui = () => minuit(Date.now() / 1000);
+  /* Bilan du mois */
+  let moisChoisi = null;
+  const nomMois = (m) => new Date(m + "-15T12:00").toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
+  async function afficherBilan() {
+    const z = $("c-bilan");
+    let d;
+    try { d = await lireJSON("/api/bilan" + (moisChoisi ? "?mois=" + moisChoisi : "")); } catch { z.replaceChildren(); ajouter(z, "p", "Bilan indisponible.", "vide"); return; }
+    if (vue !== "bilan") return;
+    z.replaceChildren();
+    if (!d.choisi) { ajouter(z, "p", "Le bilan arrive avec les premiers avions reçus.", "vide"); return; }
+    const tete = ajouter(z, "div", undefined, "tete"), choix = ajouter(tete, "select");
+    choix.setAttribute("aria-label", "Mois");
+    for (const m of d.mois) choix.add(new Option(nomMois(m), m));
+    choix.value = d.choisi;
+    choix.onchange = () => { moisChoisi = choix.value; afficherBilan(); };
+    const jour = (j, o = { weekday: "long", day: "numeric", month: "long" }) => new Date(j + "T12:00").toLocaleDateString("fr-FR", o);
+    const meilleur = d.jours.reduce((m, x) => x[1] > m[1] ? x : m), j = d.journal;
+    ajouter(tete, "p", `${d.jours.length} jour${d.jours.length > 1 ? "s" : ""} d’écoute, ${nf(Math.round(d.jours.reduce((s, x) => s + x[1], 0) / d.jours.length))} avions par jour en moyenne. Meilleure journée : ${jour(meilleur[0])}, ${nf(meilleur[1])} avions.`);
+    const t = ajouter(z, "div", undefined, "tuiles");
+    for (const [n, v] of [["Avions différents", d.avions], ["Nouveaux dans le carnet", d.nouveaux], ["Passages militaires", j.militaire || 0], ["Avions rares", j.rare || 0], ["Codes d’urgence", j.urgence || 0]]) { const e = ajouter(t, "div"); ajouter(e, "strong", nf(v)); ajouter(e, "span", n); }
+    const cartes = (titre, l, detail, badge) => {
+      if (!l.length) return;
+      ajouter(z, "h2", titre);
+      ajouter(z, "ul", undefined, "grille").append(...l.map((a) => cartePhoto(a, a.immat || a.hex.toUpperCase(), [a.type, a.compagnie].filter(Boolean).join(" · ") || "Appareil inconnu", badge(a), detail(a))));
+    };
+    cartes("Les plus fidèles", d.fideles, (a) => `${a.jours} jours`, () => "");
+    cartes("Types vus pour la première fois", d.types, () => "", (a) => a.type);
+    const deux = ajouter(z, "div", undefined, "tableaux");
+    for (const [titre, l] of [["Compagnies les plus vues", d.compagnies], ["Types les plus vus", d.modeles]]) {
+      if (!l.length) continue;
+      const s = ajouter(deux, "section", undefined, "panneau");
+      ajouter(s, "h2", titre);
+      barres(s, l.map(([n, v]) => [n, v, nf(v, v > 1 ? " avions" : " avion")]));
+    }
+  }
   const valeur = (a, cle) => cle === "pays" ? Avions.pays(a)?.nom || "Pays inconnu" : a[cle] || (cle === "type" ? "Type inconnu" : "Sans compagnie");
   const groupes = (cle) => {
     const g = new Map();
@@ -171,7 +239,11 @@ const PageCarnet = (() => {
   function afficherCarnet() {
     const q = $("c-recherche").value.trim().toLowerCase(), neufs = $("c-nouveaux").getAttribute("aria-pressed") === "true", tri = $("c-tri").value;
     for (const b of document.querySelectorAll("[data-vue]")) b.setAttribute("aria-pressed", b.dataset.vue === vue);
+    const bilan = vue === "bilan";
+    for (const k of ["c-chiffres", "c-grille", "c-recherche", "c-nouveaux", "c-tri"]) $(k).hidden = bilan;
+    $("c-bilan").hidden = !bilan;
     $("c-filtre").hidden = !filtre;
+    if (bilan) { $("c-plus").hidden = true; afficherBilan(); return; }
     if (filtre) $("c-filtre").firstChild.textContent = filtre[1];
     const g = $("c-grille");
     g.classList.toggle("collection", vue !== "avions");
@@ -227,6 +299,7 @@ const PageCarnet = (() => {
 
 /* Ce que l'on sait du trajet d'un mouvement. Rien n'est deviné : sans réponse sûre, on le dit. */
 const PROVENANCE = { arrivee: ["Provenance", "de"], depart: ["Destination", "vers"] };
+const INTERROMPUE = { remise: "Remise de gaz", toucher: "Toucher, puis redécollage" };
 const SANS_TRAJET = {
   attente: "Recherche du trajet en cours.",
   indisponible: "Le service de trajets ne répond pas, nouvel essai automatique.",
@@ -235,7 +308,7 @@ const SANS_TRAJET = {
   ecarte: "Le trajet publié pour cet indicatif ne passe pas par cet aéroport dans ce sens : il n’est pas affiché.",
 };
 function ligneTrajet(x) {
-  const [nom, mot] = PROVENANCE[x.sens];
+  const [nom, mot] = PROVENANCE[x.sens] || PROVENANCE.arrivee;
   if (x.trajet === "connu") return [`${/^[AEIOUYÉÈÎ]/i.test(x.ville || x.code) && mot === "de" ? "d’" : mot + " "}${x.ville || x.code}`, "ville"];
   return [x.trajet === "attente" ? "Recherche du trajet…" : `${nom} inconnue`, "sansville"];
 }
@@ -247,6 +320,7 @@ async function detail_(hex, vol) {
   try { f = await lireJSON("/api/fiche/" + encodeURIComponent(hex)); } catch { if (!vol) return; f = {}; }
   const c = f.carnet || PageCarnet.trouver(hex) || {}, connus = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null)), a = { ...f, ...connus(c), ...connus(vol || {}), hex };
   d.innerHTML = '<div class="hero"></div><div class="corps"><dl class="mesures"></dl><div class="actions"></div></div><button type="button" class="fermer" aria-label="Fermer" autofocus>✕</button>';
+  calendrier(d.querySelector(".corps"), f.carnet?.jours);
   const h = d.firstChild, t = ajouter(h, "div", undefined, "texte"), n = ajouter(t, "h2");
   h.insertAdjacentHTML("afterbegin", Avions.silhouette(Avions.classe(a), a.type));
   n.innerHTML = Avions.drapeau(Avions.pays(a));
@@ -273,7 +347,7 @@ async function detail_(hex, vol) {
 const FR24 = (immat) => ["Flightradar24", `https://www.flightradar24.com/data/aircraft/${encodeURIComponent(immat.toLowerCase())}`];
 const siteDuVol = (x) => x.indicatif ? ["FlightAware", `https://www.flightaware.com/live/flight/${encodeURIComponent(x.indicatif)}`] : x.immat ? FR24(x.immat) : null;
 function ficheVol(corps, x) {
-  const z = document.createElement("section"), arrivee = x.sens === "arrivee";
+  const z = document.createElement("section"), arrivee = x.sens !== "depart";
   z.className = "vol";
   if (x.trajet === "connu") {
     const tr = ajouter(z, "div", undefined, "trajet"), bout = (code, ville) => { const e = ajouter(tr, "div"); ajouter(e, "strong", code || "?"); ajouter(e, "span", ville || ""); };
@@ -284,7 +358,7 @@ function ficheVol(corps, x) {
     const site = siteDuVol(x);
     if (site) Object.assign(ajouter(ajouter(z, "div", undefined, "actions"), "a", `Chercher ${arrivee ? "la provenance" : "la destination"} sur ${site[0]}`, "principal"), { href: site[1], target: "_blank", rel: "noreferrer" });
   }
-  mesures(ajouter(z, "dl", undefined, "mesures"), [[arrivee ? "Atterrissage" : "Décollage", quand(x.t)], ["Piste", x.piste], ["Indicatif", x.indicatif || "Non reçu"]]);
+  mesures(ajouter(z, "dl", undefined, "mesures"), [[INTERROMPUE[x.sens] || (arrivee ? "Atterrissage" : "Décollage"), quand(x.t)], ["Piste", x.piste], ["Indicatif", x.indicatif || "Non reçu"]]);
   ajouter(z, "h3", "L’appareil");
   corps.prepend(z);
 }
@@ -345,6 +419,33 @@ function rose(pistes, m, active) {
   if (m && m.vent_de !== null && m.vent_kt) s += `<g transform="rotate(${m.vent_de})"><path d="M0 -118v26m-7 -9l7 10 7-10" class="vent"/></g>`;
   return `<svg viewBox="-122 -122 244 244" role="img" aria-label="Pistes et vent">${s}</svg>`;
 }
+/* Bulletin environnemental de l'aéroport de Lille, 3e trimestre 2025 : part des mouvements par piste, en %. */
+const BULLETIN = { LFQQ: { 26: 69.5, "08": 30.5 } };
+function tour(d, pistes, oaci) {
+  const total = Object.values(d.parts).reduce((s, n) => s + n, 0), p = $("a-parts");
+  p.replaceChildren();
+  barres(p, Object.entries(d.parts).sort((a, b) => b[1] - a[1]).map(([n, v]) => ["Piste " + n, v, nf(v / total * 100, " %")]));
+  const b = BULLETIN[oaci];
+  $("a-parts-note").textContent = total ? `${nf(total)} mouvement${total > 1 ? "s" : ""} capté${total > 1 ? "s" : ""} depuis le ${new Date(d.depuis * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}.${b ? " Pour comparer, l’aéroport comptait au 3e trimestre 2025 : " + Object.entries(b).sort((x, y) => y[1] - x[1]).map(([n, v]) => `${nf(v, " %", 1)} en piste ${n}`).join(" et ") + "." : ""}` : "Aucun mouvement capté pour l’instant.";
+  $("a-remises").replaceChildren(...d.remises.map((x) => {
+    const li = document.createElement("li"), e = ajouter(li, "button");
+    e.type = "button";
+    ajouter(e, "time", heureDe(x.t));
+    const c = ajouter(e, "span"), t = ajouter(c, "b");
+    t.innerHTML = Avions.drapeau(Avions.pays(x));
+    ajouter(t, "span", x.indicatif || x.immat || x.hex.toUpperCase());
+    ajouter(c, "small", `${INTERROMPUE[x.sens]}, ${jourDe(x.t)}`);
+    ajouter(c, "small", [x.compagnie, x.type].filter(Boolean).join(" · "));
+    ajouter(e, "em", x.piste).title = "Piste " + x.piste;
+    e.onclick = () => detail_(x.hex, x);
+    return li;
+  }));
+  if (!d.remises.length) vide($("a-remises"), "Aucune pour l’instant. Un avion qui remonte juste après son approche s’inscrira ici.");
+  const c = $("a-changements");
+  c.replaceChildren();
+  for (const x of d.changements.slice(0, 8)) { const li = ajouter(c, "li"); ajouter(li, "span", `${x.de} → ${x.vers}`); ajouter(li, "small", quand(x.t)); }
+  if (!d.changements.length) vide(c, "Aucun pour l’instant.");
+}
 let suiteAeroport;
 async function pageAeroport() {
   clearTimeout(suiteAeroport);
@@ -353,7 +454,7 @@ async function pageAeroport() {
   let d;
   try { d = await lireJSON("/api/aeroport"); } catch { $("a-piste").textContent = "Données indisponibles."; return; }
   if (!d.aeroport) { $("a-piste").textContent = "Aucun aéroport configuré."; return; }
-  const m = d.meteo, { nom: n, oaci, pistes } = d.aeroport, dernier = d.mouvements[0];
+  const m = d.meteo, { nom: n, oaci, pistes } = d.aeroport, dernier = d.mouvements.find((x) => !(x.sens in INTERROMPUE));
   $("a-nom").textContent = `${n} (${oaci})`;
   let active = null, texte = "Piste en service inconnue pour l’instant.";
   if (dernier && Date.now() / 1000 - dernier.t < 7200) { active = dernier.piste; texte = `Piste ${active} en service, d’après ${dernier.sens === "arrivee" ? "l’atterrissage" : "le décollage"} de ${heureDe(dernier.t)}.`; }
@@ -372,6 +473,7 @@ async function pageAeroport() {
     ["Pression", nf(m.qnh, " hPa")], ["Nuages les plus bas", m.nuages.length ? nf(Math.min(...m.nuages.map((x) => x[1])), " ft") : "–"],
   ] : [["Météo", "Indisponible"]]);
   $("a-metar").textContent = m ? `${m.brut}. Source : MET Norway.` : "";
+  tour(d, pistes, oaci);
   for (const [sens, compteur] of [["arrivee", "a-nba"], ["depart", "a-nbd"]]) {
     const l = d.mouvements.filter((x) => x.sens === sens), z = $("a-" + sens);
     $(compteur).textContent = `${l.length} en 24 h`;

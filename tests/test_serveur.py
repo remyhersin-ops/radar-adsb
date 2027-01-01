@@ -325,6 +325,93 @@ class Memoire(unittest.TestCase):
                                      lon=seuil[1] + km / (111.195 * math.cos(math.radians(seuil[0]))) * math.sin(c), **k)]
             self.carnet.observer(T + 5 * i)
 
+    def approcher(self, T, points, **k):
+        """Passe dans l'axe de la piste 26 : (km après le seuil, altitude, vario), un point toutes les 5 s."""
+        seuil, c = (50.5685, 3.12223), math.radians(257.3)
+        for i, (km, alt, vario) in enumerate(points):
+            b = self.avion(lat=seuil[0] + km / 111.195 * math.cos(c), track=257, baro_rate=vario, gs=140, alt_baro=alt,
+                           lon=seuil[1] + km / (111.195 * math.cos(math.radians(seuil[0]))) * math.sin(c), **k)
+            self.bruts = [b]
+            self.carnet.observer(T + 5 * i)
+        return T + 5 * len(points)
+
+    FINALE = [(-5 + i * .4, 1020 - 69 * i, -700) for i in range(10)]
+    MONTEE = [(.6 + i * .4, 500 + 200 * i, 2000) for i in range(6)]
+
+    def sens(self, t):
+        self.carnet.ecrire(t)
+        return [m["sens"] for m in self.carnet.mouvements(t)["mouvements"]][::-1]
+
+    def test_remise_de_gaz(self):
+        T = 1_700_000_000
+        t = self.approcher(T, self.FINALE + self.MONTEE)
+        t = self.approcher(t + 400, self.FINALE)  # seconde approche, 8 minutes après
+        self.assertEqual(self.sens(t), ["remise", "arrivee"])
+        r, = self.carnet.mouvements(t)["remises"]
+        self.assertEqual((r["sens"], r["piste"], r["t"]), ("remise", "26", T + 5))
+        self.assertEqual(self.carnet.mouvements(t)["parts"], {"26": 1})  # une remise n'est pas un mouvement de piste
+        # Le vrai départ, plus tard, reste un départ.
+        t = self.approcher(t + 3000, self.MONTEE)
+        self.assertEqual(self.sens(t), ["remise", "arrivee", "depart"])
+
+    def test_remise_de_gaz_loin_de_la_piste(self):
+        """L'avion quitte l'axe : seule la remontée le trahit. L'arrivée était déjà écrite dans la base."""
+        T = 1_700_000_000
+        t = self.approcher(T, self.FINALE[:4])
+        self.carnet.ecrire(t)
+        self.bruts = []
+        for i in range(8):
+            self.bruts = [self.avion(lat=50.60 + i * .003, lon=3.16, track=10, baro_rate=1800, alt_baro=900 + 150 * i)]
+            self.carnet.observer(t + 5 * i)
+        self.assertEqual(self.sens(t + 60), ["remise"])
+
+    def test_toucher(self):
+        T = 1_700_000_000
+        t = self.approcher(T, self.FINALE)
+        self.bruts = [self.avion(alt_baro="ground")]
+        self.carnet.observer(t)
+        self.assertEqual(self.sens(self.approcher(t + 5, self.MONTEE)), ["toucher"])
+
+    def test_changement_de_piste(self):
+        T = 1_700_000_000
+        db = carnet.sqlite3.connect(self.carnet.chemin)
+        pistes = ["26", "26", "08", "26", "08", "19", "08", "08"]  # un 08 isolé et la petite piste ne comptent pas
+        with db: db.executemany("INSERT INTO mouvements(t, sens, hex, piste) VALUES(?,'depart','aaaaaa',?)", [(T + 600 * i, p) for i, p in enumerate(pistes)])
+        db.close()
+        m = self.carnet.mouvements(T + 6000)
+        self.assertEqual(m["changements"], [{"t": T + 2400, "de": "26", "vers": "08"}])
+        self.assertEqual(m["parts"], {"26": 3, "08": 4, "19": 1})
+
+    def test_jours_trace_et_bilan(self):
+        T = 1_700_000_000  # 14 novembre 2023
+        for j in (0, 1, 5, 20):
+            self.remplir(T + 86400 * j, t="B738")
+        self.remplir(T + 86400 * 20 + 600, hex="abcdef", t="A388")
+        jours = self.carnet.jours_de("4ca80b")
+        self.assertEqual(len(jours), 4)  # gardés au-delà de deux jours
+        b = self.carnet.bilan("2023-11")
+        self.assertEqual((b["mois"], b["avions"], b["nouveaux"], [t["type"] for t in b["types"]], b["fideles"][0]["jours"]),
+                         (["2023-12", "2023-11"], 1, 1, ["B738"], 3))
+        self.assertEqual([t["type"] for t in self.carnet.bilan()["types"]], ["A388"])
+        self.assertEqual(self.carnet.bilan("2023-13")["choisi"], "2023-12")
+        p = self.carnet.trace("4ca80b", T + 86400 * 20 + 60)["points"]
+        self.assertEqual(([x[1:4] for x in p][0], len(p)), ([51, 3, 38000], 4))
+        self.assertEqual(self.carnet.trace("999999", T + 86400 * 20 + 60)["points"], [])
+
+    def test_jours_retrouves(self):
+        """Base d'une version précédente : les jours effacés reviennent du carnet et du replay, une seule fois."""
+        T = 1_700_000_000
+        for j in range(3): self.remplir(T + 86400 * j)
+        db = carnet.sqlite3.connect(self.carnet.chemin)
+        with db: db.execute("DELETE FROM vus")
+        db.close()
+        suite = self.ouvrir()
+        suite.reprendre_jours()
+        self.assertEqual(len(suite.jours_de("4ca80b")), 3)
+        with contextlib.closing(carnet.sqlite3.connect(suite.chemin)) as db, db: db.execute("DELETE FROM vus")
+        suite.reprendre_jours()
+        self.assertEqual(suite.jours_de("4ca80b"), [])
+
     def test_indicatif_recu_apres_le_decollage(self):
         T = 1_700_000_000
         self.carnet.fiches.compagnies = {"RYR": {"n": "Ryanair"}}

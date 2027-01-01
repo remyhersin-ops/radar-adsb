@@ -48,6 +48,7 @@ FICHIERS = {
     "/avions.js": ("web/avions.js", "text/javascript; charset=utf-8"),
     "/photos.js": ("web/photos.js", "text/javascript; charset=utf-8"),
     "/pages.js": ("web/pages.js", "text/javascript; charset=utf-8"),
+    "/trace.js": ("web/trace.js", "text/javascript; charset=utf-8"),
     "/repere.js": ("web/repere.js", "text/javascript; charset=utf-8"),
     "/types.js": ("web/types.js", "text/javascript; charset=utf-8"),
     "/instruments.js": ("web/instruments.js", "text/javascript; charset=utf-8"),
@@ -629,7 +630,8 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                     rayon = float(demande["rayon"][0])
                 except (KeyError, ValueError):
                     rayon = None
-                self._json(alleger(fusionner(sources), carte.get("centre"), rayon, demande.get("choisi", [""])[0], fiches))
+                self._json({**alleger(fusionner(sources), carte.get("centre"), rayon, demande.get("choisi", [""])[0], fiches),
+                            "qnh": carnet.qnh(time.time()) if carnet else None})
             elif chemin == "/api/station":
                 self._json(etat_station(sources, carnet))
             elif chemin.startswith(("/api/fiche/", "/api/trajet/")):
@@ -643,12 +645,16 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                     self._json({"trajet": fiches.trajet(avion["indicatif"], avion["lat"], avion["lon"])})
                 elif avion and fiches:
                     # Le trajet vient d'un service extérieur parfois lent : la fiche ne l'attend pas.
-                    self._json({**fiches.identite(avion), "trajet": fiches.trajet(avion["indicatif"], avion["lat"], avion["lon"], False), "carnet": note,
+                    self._json({**fiches.identite(avion), "trajet": fiches.trajet(avion["indicatif"], avion["lat"], avion["lon"], False), "carnet": note and {**note, "jours": carnet.jours_de(code)},
                                 "remarquable": fiches.genre(code)})
                 else:
                     self._introuvable()
             elif carnet and chemin == "/api/carnet":
                 self._json(carnet.avions())
+            elif carnet and chemin == "/api/bilan":
+                self._json(carnet.bilan(parse_qs(suite).get("mois", [None])[0]))
+            elif carnet and re.fullmatch(r"/api/trace/[0-9a-f]{6}", chemin):
+                self._json(carnet.trace(chemin[11:], time.time()))
             elif carnet and chemin == "/api/sauvegarde":
                 self._telecharger()
             elif carnet and chemin == "/api/journal":

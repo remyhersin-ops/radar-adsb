@@ -24,12 +24,15 @@ IMAGES_MAX = 360      # une heure de replay gardée en mémoire si le disque ref
 URGENCES = ("7500", "7600", "7700")
 JOURNAL_JOURS = 365
 COMPLETER_S = 15 * 60  # un indicatif entendu dans ce délai appartient encore au même décollage ou atterrissage
+FINALE_S = 4 * 60      # une remontée dans ce délai après une approche est une remise de gaz, pas un nouveau vol
+TRACE_S = 3600
 VOL = re.compile(r"^[A-Z]{3}\d")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS avions(hex TEXT PRIMARY KEY, immat TEXT, type TEXT, modele TEXT, compagnie TEXT,
   indicatif TEXT, militaire INT, premiere INT, derniere INT, passages INT, km_min REAL, alt_max INT);
 CREATE TABLE IF NOT EXISTS vus(jour TEXT, hex TEXT, PRIMARY KEY(jour, hex)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS vus_hex ON vus(hex);
 CREATE TABLE IF NOT EXISTS jours(jour TEXT PRIMARY KEY, avions INT);
 CREATE TABLE IF NOT EXISTS records(nom TEXT PRIMARY KEY, valeur REAL, hex TEXT, indicatif TEXT, type TEXT, t INT);
 CREATE TABLE IF NOT EXISTS images(t INTEGER PRIMARY KEY, n INT, d BLOB);
@@ -149,6 +152,7 @@ class Carnet:
         self._records_sales = set()
         self._evenements_sales, self._codes_urgence = set(), {}
         self._sans_indicatif, self._complements = {}, []
+        self._finales, self._requalifies = {}, []
 
     def _base(self):
         db = sqlite3.connect(self.chemin, timeout=20)
@@ -162,8 +166,31 @@ class Carnet:
             threading.Thread(target=self._boucle_meteo, daemon=True).start()
             threading.Thread(target=self._boucle_trajets, daemon=True).start()
 
+    def reprendre_jours(self):
+        """Une seule fois : retrouve les jours de passage d'avant leur conservation, d'après le carnet et le replay."""
+        if self._lire("PRAGMA user_version")[0][0] >= 1:
+            return
+        jours = {(jour_de(t), code) for code, a, b in self._lire("SELECT hex, premiere, derniere FROM avions") for t in (a, b)}
+        connus = {code for _, code in jours}
+        # Une image toutes les deux minutes suffit : un avion reste en vue plus longtemps.
+        for (t,) in self._lire("SELECT MIN(t) FROM images GROUP BY t/120"):
+            for (d,) in self._lire("SELECT d FROM images WHERE t=?", t):
+                jours |= {(jour_de(t), a[0]) for a in json.loads(zlib.decompress(d)) if a[0] in connus}
+            time.sleep(0.002)
+        db = self._base()
+        try:
+            with db:
+                db.executemany("INSERT OR IGNORE INTO vus VALUES(?,?)", jours)
+                db.execute("PRAGMA user_version=1")
+        finally:
+            db.close()
+
     def _boucle(self):
         erreur = None
+        try:
+            self.reprendre_jours()
+        except Exception as e:  # nouvel essai au prochain démarrage
+            print(f"jours de passage : {type(e).__name__} {e}", file=sys.stderr, flush=True)
         while True:
             try:
                 self.observer(time.time())
@@ -204,9 +231,9 @@ class Carnet:
     def chercher_trajets(self, t, pause=0):
         lat, lon = self.aeroport.pistes[0]["seuil"]
         oaci = self.aeroport.oaci
-        for indicatif, sens in self._lire("SELECT indicatif, sens FROM mouvements WHERE t>=? AND indicatif IS NOT NULL GROUP BY 1, 2 ORDER BY MAX(t) DESC",
-                                          int(t) - 86400):
-            def convient(route):
+        for indicatif, sens in self._lire("SELECT indicatif, sens FROM mouvements WHERE (t>=? OR (t>=? AND sens IN ('remise','toucher'))) AND indicatif IS NOT NULL GROUP BY 1, 2 ORDER BY MAX(t) DESC",
+                                          int(t) - 86400, int(t) - 30 * 86400):
+            def convient(route, sens="depart" if sens == "depart" else "arrivee"):
                 return self.fiches.etapes(route, sens, oaci)
             if not self.fiches.route_connue(indicatif, convient)[1]:
                 self.fiches.chercher_route(indicatif, lat, lon, convient)
@@ -217,7 +244,7 @@ class Carnet:
         complements = []
         for t, sens, code in self._lire("SELECT t, sens, hex FROM mouvements WHERE indicatif IS NULL AND t>=(SELECT MIN(t) FROM images)"):
             # Une arrivée a pu être entendue avant ; un départ ne l'est qu'après.
-            debut = t - COMPLETER_S if sens == "arrivee" else t
+            debut = t if sens == "depart" else t - COMPLETER_S
             for (d,) in self._lire("SELECT d FROM images WHERE t>=? AND t<=? ORDER BY ABS(t-?)", debut, t + COMPLETER_S, t):
                 nom = next((a[1] for a in json.loads(zlib.decompress(d)) if a[0] == code), "")
                 if VOL.match(nom):
@@ -335,7 +362,7 @@ class Carnet:
                 with self._verrou:
                     self._complements.append((a["indicatif"], self._compagnie(a["hex"], a["indicatif"]), a["hex"], depuis))
             r = self.aeroport.reconnaitre(a, qnh)
-            if not r:
+            if self._remise(a, r, t) or not r:
                 continue
             approches[a["hex"]] = r
             if self._approches.get(a["hex"]) != r or t - self._derniers.get((a["hex"], r[0]), 0) < 15 * 60:
@@ -344,12 +371,41 @@ class Carnet:
             f = self.fiches.identite(a)
             if not a["indicatif"]:
                 self._sans_indicatif[a["hex"]] = int(t)
+            if r[0] == "arrivee":
+                self._finales[a["hex"]] = {"debut": int(t), "t": t, "bas": a["altitude_ft"], "sol": False, "monte": 0}
             with self._verrou:
                 self._mouvements.append((int(t), r[0], a["hex"], a["indicatif"], a["immat"] or f.get("immat"),
                                          a["type"] or f.get("type"), f.get("compagnie"), r[1], None, None))
         self._approches = approches
+        self._finales = {c: f for c, f in self._finales.items() if t - f["t"] < FINALE_S}
         self._sans_indicatif = {c: x for c, x in self._sans_indicatif.items() if t - x < COMPLETER_S}
         self._derniers = {c: x for c, x in self._derniers.items() if t - x < 15 * 60}
+
+    def _remise(self, a, r, t):
+        """Vrai si l'avion remonte juste après une approche : elle devient une remise de gaz, ou un toucher s'il a été vu au sol.
+
+        L'approche était déjà inscrite comme une arrivée. Ce qui suit n'est pas un départ.
+        """
+        f = self._finales.get(a["hex"])
+        if f is None:
+            return False
+        if a["au_sol"]:
+            f["sol"] = True
+        if a["altitude_ft"] is None or a["vario_ft_min"] is None:
+            return False
+        if r and r[0] == "arrivee":
+            f["t"], f["monte"] = t, 0
+        f["bas"] = min(f["bas"], a["altitude_ft"])
+        monte = a["vario_ft_min"] > 300 and ((r and r[0] == "depart") or a["altitude_ft"] > f["bas"] + 500)
+        f["monte"] = f["monte"] + 1 if monte else 0
+        if f["monte"] >= 2:  # deux relevés de suite, comme pour les autres mouvements
+            del self._finales[a["hex"]]
+            self._derniers.pop((a["hex"], "arrivee"), None)  # la prochaine approche compte
+            self._derniers[(a["hex"], "depart")] = t
+            with self._verrou:
+                self._requalifies.append(("toucher" if f["sol"] else "remise", a["hex"], f["debut"]))
+            return True
+        return monte
 
     def ecrire(self, t):
         with self._verrou:
@@ -357,18 +413,19 @@ class Carnet:
             images, self._images = self._images, []
             mouvements, self._mouvements = self._mouvements, []
             complements, self._complements = self._complements, []
+            requalifies, self._requalifies = self._requalifies, []
             vus, self._vus = self._vus, set()
             records, self._records_sales = self._records_sales, set()
             evenements = {c: dict(self._evenements[c]) for c in self._evenements_sales}
             self._evenements_sales = set()
             self._ecrit_a = t
         try:
-            self._enregistrer(t, sales, images, mouvements, complements, vus, records, evenements)
+            self._enregistrer(t, sales, images, mouvements, complements, requalifies, vus, records, evenements)
         except Exception:
-            self._reprendre(sales, images, mouvements, complements, vus, records, evenements)
+            self._reprendre(sales, images, mouvements, complements, requalifies, vus, records, evenements)
             raise
 
-    def _reprendre(self, sales, images, mouvements, complements, vus, records, evenements):
+    def _reprendre(self, sales, images, mouvements, complements, requalifies, vus, records, evenements):
         """L'écriture a échoué : tout est gardé en mémoire pour l'essai suivant."""
         with self._verrou:
             for code, s in sales.items():
@@ -382,11 +439,12 @@ class Carnet:
             self._images = (images + self._images)[-IMAGES_MAX:]
             self._mouvements = mouvements + self._mouvements
             self._complements = complements + self._complements
+            self._requalifies = requalifies + self._requalifies
             self._vus |= vus
             self._records_sales |= records
             self._evenements_sales |= {c for c in evenements if c in self._evenements}
 
-    def _enregistrer(self, t, sales, images, mouvements, complements, vus, records, evenements):
+    def _enregistrer(self, t, sales, images, mouvements, complements, requalifies, vus, records, evenements):
         db = self._base()
         try:
             with db:
@@ -409,6 +467,7 @@ class Carnet:
                 db.executemany("INSERT INTO mouvements VALUES(?,?,?,?,?,?,?,?,?,?)", mouvements)
                 db.executemany("UPDATE mouvements SET indicatif=?, compagnie=COALESCE(?, compagnie) WHERE hex=? AND t=? AND indicatif IS NULL",
                                complements)
+                db.executemany("UPDATE mouvements SET sens=? WHERE hex=? AND t=? AND sens='arrivee'", requalifies)
                 for n in records:
                     r = self.records[n]
                     db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?,?,?)",
@@ -417,7 +476,6 @@ class Carnet:
                                [[e[c] for c in EVENEMENT] for e in evenements.values()])
                 if self._purge != jour_de(t):
                     db.execute("DELETE FROM journal WHERE debut<?", (int(t) - JOURNAL_JOURS * 86400,))
-                    db.execute("DELETE FROM vus WHERE jour<?", (jour_de(t - 2 * 86400),))
                     db.execute("DELETE FROM images WHERE t<?", (int(t) - self.jours * 86400,))
                     db.execute("DELETE FROM mouvements WHERE t<?", (int(t) - 90 * 86400,))
             self._purge = jour_de(t)
@@ -439,6 +497,55 @@ class Carnet:
     def avion(self, code):
         x = self._lire(f"SELECT {','.join(CHAMPS)} FROM avions WHERE hex=?", code)
         return dict(zip(CHAMPS, x[0])) if x else None
+
+    def jours_de(self, code):
+        """Les jours où l'avion est passé, du plus ancien au plus récent."""
+        return [j for j, in self._lire("SELECT jour FROM vus WHERE hex=? ORDER BY jour", code)]
+
+    def trace(self, code, t):
+        """[t, lat, lon, altitude, vitesse, cap] de la dernière heure, d'après l'antenne locale."""
+        marque, points = f'["{code}",'.encode(), []
+        with self._verrou:
+            attente = [(i[0], i[2]) for i in self._images]
+        for quand, d in self._lire("SELECT t, d FROM images WHERE t>=? ORDER BY t", int(t) - TRACE_S) + attente:
+            brut = zlib.decompress(d)
+            debut = brut.find(marque)
+            if debut < 0 or quand < t - TRACE_S:
+                continue
+            a = json.loads(brut[debut:brut.index(b"]", debut) + 1])
+            if points and quand <= points[-1][0]:  # image écrite entre les deux lectures
+                continue
+            if points and quand - points[-1][0] > 600:
+                points = []  # c'était un passage précédent
+            points.append([quand, a[3], a[4], a[5], a[7], a[6]])
+        return {"t": t, "points": points}
+
+    def bilan(self, mois=None):
+        """Le résumé d'un mois (AAAA-MM), le plus récent par défaut."""
+        connus = [m for m, in self._lire("SELECT DISTINCT substr(jour,1,7) FROM jours ORDER BY 1 DESC")]
+        mois = mois if mois in connus else connus[0] if connus else None
+        if not mois:
+            return {"mois": [], "choisi": None}
+        a, m = map(int, mois.split("-"))
+        debut, fin = (int(time.mktime((a, x, 1, 0, 0, 0, 0, 0, -1))) for x in (m, m + 1))
+        cartes = "a.hex, a.immat, a.type, a.modele, a.compagnie, a.militaire"
+        fiche = ("hex", "immat", "type", "modele", "compagnie", "militaire")
+        jours = self._lire("SELECT jour, avions FROM jours WHERE substr(jour,1,7)=? ORDER BY jour", mois)
+        def tete(champ):
+            return self._lire(f"SELECT a.{champ}, COUNT(DISTINCT a.hex) n FROM vus v JOIN avions a USING(hex) "
+                              f"WHERE v.jour BETWEEN ? AND ? AND a.{champ} IS NOT NULL GROUP BY 1 ORDER BY n DESC, 1 LIMIT 5", mois + "-01", mois + "-31")
+        return {
+            "mois": connus, "choisi": mois, "jours": jours,
+            "avions": self._lire("SELECT COUNT(DISTINCT hex) FROM vus WHERE jour BETWEEN ? AND ?", mois + "-01", mois + "-31")[0][0],
+            "nouveaux": self._lire("SELECT COUNT(*) FROM avions WHERE premiere>=? AND premiere<?", debut, fin)[0][0],
+            "types": [dict(zip(fiche + ("t",), x)) for x in self._lire(
+                f"SELECT {cartes}, MIN(a.premiere) p FROM avions a WHERE a.type IS NOT NULL GROUP BY a.type HAVING p>=? AND p<? ORDER BY p DESC LIMIT 12", debut, fin)],
+            "fideles": [dict(zip(fiche + ("jours",), x)) for x in self._lire(
+                f"SELECT {cartes}, COUNT(*) n FROM vus v JOIN avions a USING(hex) WHERE v.jour BETWEEN ? AND ? "
+                "GROUP BY a.hex HAVING n>1 ORDER BY n DESC, a.passages DESC LIMIT 6", mois + "-01", mois + "-31")],
+            "compagnies": tete("compagnie"), "modeles": tete("type"),
+            "journal": dict(self._lire("SELECT CASE WHEN genre IN ('militaire','rare') THEN genre ELSE 'urgence' END, COUNT(*) "
+                                       "FROM journal WHERE debut>=? AND debut<? GROUP BY 1", debut, fin))}
 
     def journal(self):
         return {"conserve_jours": JOURNAL_JOURS, "evenements": [dict(zip(EVENEMENT, x)) for x in self._lire(
@@ -473,12 +580,40 @@ class Carnet:
         cles = ("t", "sens", "hex", "indicatif", "immat", "type", "compagnie", "piste")
         mouvements = [dict(zip(cles, x)) for x in self._lire(
             f"SELECT {','.join(cles)} FROM mouvements WHERE t>=? ORDER BY t DESC", int(t) - 86400)]
-        for m in mouvements:
+        tour = self.tour(t)
+        for m in mouvements + tour["remises"]:
             # Le trajet n'est pas écrit dans la base : il est vérifié à chaque lecture.
-            m["trajet"], etapes = self.fiches.trajet_aeroport(m["indicatif"], m["sens"], a.oaci)
+            m["trajet"], etapes = self.fiches.trajet_aeroport(m["indicatif"], "depart" if m["sens"] == "depart" else "arrivee", a.oaci)
             if etapes:
                 m["ici"], m["code"], m["ville"] = etapes[0]["code"], etapes[1]["code"], etapes[1]["ville"]
         return {"aeroport": {"nom": a.nom, "oaci": a.oaci,
                              "pistes": [{"nom": p["nom"], "cap": round(p["cap"]), "seuil": p["seuil"], "km": round(p["km"], 2)} for p in a.pistes]},
-                "meteo": meteo,
-                "mouvements": mouvements}
+                "meteo": meteo, "mouvements": mouvements, **tour}
+
+    def qnh(self, t):
+        """La pression du dernier METAR, si elle est encore d'actualité."""
+        return self.meteo["qnh"] if self.meteo and self._meteo_a and t - self._meteo_a < 3 * 3600 else None
+
+    def tour(self, t):
+        """Ce que surveille la tour : approches interrompues, changements de piste et part de chaque piste."""
+        cles = ("t", "sens", "hex", "indicatif", "immat", "type", "compagnie", "piste")
+        debut = int(t) - 30 * 86400
+        longueur = {p["nom"]: p["km"] for p in self.aeroport.pistes}
+        longue = max(longueur.values())
+        parts, changements, service, essai = {}, [], None, None
+        for quand, piste in self._lire("SELECT t, piste FROM mouvements WHERE t>=? AND sens IN ('arrivee','depart') ORDER BY t", debut):
+            parts[piste] = parts.get(piste, 0) + 1
+            if longueur.get(piste, 0) < longue - .05:  # la petite piste sert en même temps que la grande
+                continue
+            if piste == service:
+                essai = None
+            elif essai and essai[1] == piste:  # deux mouvements de suite : ce n'est pas un vol isolé
+                if service:
+                    changements.append({"t": essai[0], "de": service, "vers": piste})
+                service, essai = piste, None
+            else:
+                essai = (quand, piste)
+        premier = self._lire("SELECT MIN(t) FROM mouvements WHERE t>=?", debut)[0][0]
+        return {"parts": parts, "depuis": premier, "changements": changements[::-1][:20],
+                "remises": [dict(zip(cles, x)) for x in self._lire(
+                    f"SELECT {','.join(cles)} FROM mouvements WHERE t>=? AND sens IN ('remise','toucher') ORDER BY t DESC LIMIT 30", debut)]}

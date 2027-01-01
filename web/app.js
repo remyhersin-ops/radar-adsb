@@ -29,7 +29,18 @@ const lignes = new Map();
 /* Lecture d'un avion */
 const nom = (a) => a.indicatif || a.immat || a.hex.toUpperCase();
 const urgence = (a) => a.squawk in URGENCES;
-const altitude = (a) => a.au_sol ? "Au sol" : nf(a.altitude_ft, " ft");
+/* L'avion émet une altitude calculée pour une pression standard. Sous 5 000 ft et près de Lesquin, elle est corrigée
+   avec la pression du jour, comme dans le cockpit ; au-dessus, on parle en niveaux de vol (FL 350 = 35 000 ft). */
+const TRANSITION_FT = 5000, QNH_KM = 150;
+let qnh = null;
+function corriger(a) {
+  if (!qnh || !maison || a.au_sol || a.altitude_ft === null || !a.position_recente || carte.distance(maison, [a.lat, a.lon]) > QNH_KM * 1000) return null;
+  const ft = a.altitude_ft + (qnh - 1013.25) * 27.3;
+  return ft < TRANSITION_FT ? Math.round(ft / 25) * 25 : null;
+}
+const lue = (a) => a.corrigee ?? a.altitude_ft;
+const enNiveau = (a) => !a.au_sol && (a.corrigee ?? null) === null && a.altitude_ft >= TRANSITION_FT;
+const altitude = (a) => a.au_sol ? "Au sol" : enNiveau(a) ? "FL " + String(Math.round(a.altitude_ft / 100)).padStart(3, "0") : nf(lue(a), " ft");
 function distance(a) {
   // Le récepteur donne la distance depuis la maison : elle ne vaut plus « Autour de moi ».
   if (centre === maison && a.distance_nm !== null) return a.distance_nm * 1.852;
@@ -111,7 +122,7 @@ function dessiner(a) {
   el.classList.toggle("choisi", a.hex === choisi);
   el.querySelector("svg").style.transform = a.au_sol ? "" : `rotate(${a.cap ?? 0}deg)`;
   const fleche = a.vario_ft_min > 300 ? " ↑" : a.vario_ft_min < -300 ? " ↓" : "";
-  const niveau = a.au_sol ? "SOL" : a.altitude_ft === null ? "–" : String(Math.round(a.altitude_ft / 100)).padStart(3, "0");
+  const niveau = a.au_sol ? "SOL" : a.altitude_ft === null ? "–" : String(Math.max(0, Math.round(lue(a) / 100))).padStart(3, "0");
   el.querySelector("b").textContent = `${nom(a)} · ${a.type || "?"}`;
   el.querySelector("small").textContent = `${niveau}${fleche} ${nf(a.vitesse_kt, " kt")}`;
 
@@ -308,9 +319,11 @@ function identite(a, plus) {
   if (plus.annee) v.push(["Construit en", plus.annee]);
   if (plus.proprietaire && plus.proprietaire !== plus.compagnie) v.push(["Propriétaire", plus.proprietaire]);
   if (plus.carnet) v.push(["Dans ton carnet", plus.carnet.passages > 1 ? `${plus.carnet.passages} passages` : "Première fois"]);
+  if (plus.carnet?.jours?.length > 1) v.push(["Jours de passage", nf(plus.carnet.jours.length)]);
   if (plus.radio) v.push(["Nom radio", plus.radio]);
   if (t) v.push(["Motorisation", t.moteurs], ["Modèle depuis", t.vol]);
   mesures(ajouter(z, "dl", undefined, "mesures"), v);
+  calendrier(z, plus.carnet?.jours);
   if (!t) return;
   // Silhouette à l'échelle, à côté d'un bus de 12 m.
   const m = 200 / Math.max(42, t.envergure), H = Math.max(t.longueur * m, 58) + 34, cx = 16 + t.envergure * m / 2, bx = 30 + t.envergure * m;
@@ -338,9 +351,9 @@ function fiche() {
     const bout = (p) => { const d = ajouter(tr, "div"); ajouter(d, "strong", p.code || "?"); ajouter(d, "span", p.ville || ""); };
     bout(plus.trajet[0]); ajouter(tr, "i"); bout(plus.trajet.at(-1));
   }
-  $("f-ecran").innerHTML = Instruments.dessiner(a);
+  $("f-ecran").innerHTML = Instruments.dessiner({ ...a, altitude_ft: lue(a) });
   mesures($("f-mesures"), [
-    ["Altitude", altitude(a)], ["Vitesse sol", nf(a.vitesse_kt === null ? null : a.vitesse_kt * 1.852, " km/h")], ["Distance", nf(a.km, " km", 1)],
+    [enNiveau(a) ? "Niveau de vol" : (a.corrigee ?? null) === null ? "Altitude" : "Altitude corrigée", altitude(a)], ["Vitesse sol", nf(a.vitesse_kt === null ? null : a.vitesse_kt * 1.852, " km/h")], ["Distance", nf(a.km, " km", 1)],
     ["Vertical (ft/min)", nf(a.vario_ft_min)], ["Cap", nf(a.cap, "°")], ["Squawk", a.squawk || "–"],
   ]);
   const act = $("f-actions"), clefA = [a.hex, a.indicatif, a.position_recente].join();
@@ -366,6 +379,8 @@ function fiche() {
     ["Alt. GPS", t.alt_geom, " ft"], ["Inclinaison", t.roll, "°", 1], ["Cap vrai", t.true_heading, "°"],
     ["Signal", t.rssi, " dBFS", 1], ["Messages", t.messages, ""], ["Précision NACp", t.nac_p, ""],
   ].filter(([, v]) => v !== undefined);
+  if (tech.length && a.altitude_ft !== null && !a.au_sol) tech.unshift(["Altitude émise", a.altitude_ft, " ft"]);
+  if (tech.length && (a.corrigee ?? null) !== null) tech.splice(1, 0, ["QNH Lesquin", qnh, " hPa"]);
   $("f-tech").hidden = !tech.length;
   mesures($("f-technique"), tech.map(([n, v, u, dec]) => [n, nf(v, u, dec)]));
   $("f-source").textContent = `Source : ${[a.source, ...(a.aussi || [])].map(nomSource).join(" et ")}${a.position_source ? `, position fournie par ${a.position_source}` : ""}. Hex ${a.hex.toUpperCase()}. `
@@ -424,8 +439,9 @@ function mouvement() {
       const p = avancer(a, age), t = m.vecteur.getLatLngs();
       m.setLatLng(p);
       if (t.length) m.vecteur.setLatLngs([p, avancer({ ...a, lat: p[0], lon: p[1] }, 60 * $("vecteurs").value)]);
-      if (a.hex === choisi && a.vario_ft_min && a.altitude_ft !== null) $("f-ecran").innerHTML = Instruments.dessiner({ ...a, altitude_ft: a.altitude_ft + a.vario_ft_min / 60 * s });
+      if (a.hex === choisi && a.vario_ft_min && a.altitude_ft !== null) $("f-ecran").innerHTML = Instruments.dessiner({ ...a, altitude_ft: lue(a) + a.vario_ft_min / 60 * s });
     }
+    Trace.avancer();
   }
   setTimeout(mouvement, marqueurs.size > 80 ? 1000 : 250);
 }
@@ -457,7 +473,7 @@ function liste(visibles) {
     const c = tr.cells;
     c[0].querySelector("button > span").textContent = nom(a);
     c[1].textContent = a.type || "?";
-    c[2].textContent = a.au_sol ? "sol" : nf(a.altitude_ft);
+    c[2].textContent = a.au_sol ? "sol" : nf(lue(a));
     c[3].textContent = nf(a.vitesse_kt);
     c[4].textContent = nf(a.km);
     tr.className = (a.hex === choisi ? "choisi" : "") + (a.position_recente ? "" : " vieux");
@@ -476,7 +492,14 @@ function dessinerCarte(poses = tous.filter((a) => a.position_recente && garde(a)
   dessines.forEach(dessiner);
   placerEtiquettes();
 }
+/* Sur téléphone, les filtres sont repliés : le bouton dit combien sont actifs, pour ne pas chercher des avions masqués. */
+function compterFiltres() {
+  const n = ($("filtre").value !== "tous") + !$("alt-tout").hidden;
+  $("replier").textContent = n ? `Filtres (${n})` : "Filtres";
+  $("replier").classList.toggle("actif", n > 0);
+}
 function afficher() {
+  compterFiltres();
   if (!tous.some((a) => a.hex === choisi)) { choisi = null; auto = true; }
   if (auto) {
     // La fiche montre l'avion qui passe au plus près. 1 km de marge évite les va-et-vient.
@@ -494,6 +517,7 @@ function afficher() {
   liste(visibles);
   fiche();
   bandeau();
+  Trace.suivre(page === "carte" ? tous.find((a) => a.hex === choisi) : null);
   suivre();
 }
 
@@ -634,7 +658,7 @@ function adresseAvions() {
   return "/api/avions" + (p.size ? "?" + p : "");
 }
 function ranger() {
-  for (const a of tous) a.km = distance(a);
+  for (const a of tous) { a.km = distance(a); a.corrigee = corriger(a); }
   tous.sort((a, b) => b.position_recente - a.position_recente || (a.km ?? 1e9) - (b.km ?? 1e9) || a.hex.localeCompare(b.hex));
 }
 let total = 0;
@@ -645,6 +669,7 @@ async function actualiser(unique) {
     catch { etat("coupee", "Hors ligne", "Application injoignable, positions non actualisées"); }
     if (d && page !== "replay") {
       recuA = performance.now();
+      qnh = d.qnh ?? null;
       total = d.total ?? d.avions.length;
       const premier = !tous.length && d.avions.length;
       tous = d.avions.map((a) => ({ ...a, classe: Avions.classe(a), pays: Avions.pays(a) }));
@@ -719,6 +744,7 @@ async function demarrer() {
   $("centrer").onclick = () => centre ? cadrer(portee) : null;
   $("cercles").onclick = (e) => { cercles = !cercles; e.currentTarget.setAttribute("aria-pressed", cercles); dessinerCercles(); };
   reglerAltitudes();
+  $("replier").onclick = () => { const oui = document.querySelector(".cadre").classList.toggle("deplie"); $("replier").setAttribute("aria-expanded", oui); };
   carte.on("dragstart", () => { suivi = false; fiche(); });
   for (const b of document.querySelectorAll("[data-tri]")) b.onclick = () => {
     const cle = b.dataset.tri;
