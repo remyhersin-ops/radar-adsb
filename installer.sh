@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "== 1/4 Paquets nécessaires"
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends python3 git ca-certificates curl tzdata smbclient \
+apt-get install -y -qq --no-install-recommends python3 openssl git ca-certificates curl tzdata smbclient \
   gcc make libc6-dev pkg-config libzstd-dev zlib1g-dev libncurses-dev >/dev/null
 
 echo "== 2/4 Configuration"
@@ -57,10 +57,14 @@ fi
 echo "== 4/4 Application et démarrage automatique"
 id radar-adsb >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin radar-adsb
 rm -rf "$DEST/web"
-cp -r serveur.py carnet.py recompter.py sauvegarde.py web "$DEST/"
+cp -r serveur.py carnet.py recompter.py sauvegarde.py certificat.py web "$DEST/"
 chmod -R u=rwX,go=rX "$DEST"
 chmod 755 "$DEST/readsb" "$DEST/sauvegarde.py"
 ln -sf "$DEST/sauvegarde.py" /usr/local/bin/radar-sauvegarde
+# La première adresse de la VM sur le réseau : le certificat n'est valable que pour elle.
+IP=$(hostname -I | cut -d' ' -f1)
+python3 certificat.py /etc/radar-adsb/certificat "$IP" radar-adsb ||
+  echo "Adresse sécurisée non préparée : la position du téléphone ne sera pas disponible, le reste marche."
 install -m 644 radar-adsb.service radar-readsb.service radar-sauvegarde.service radar-sauvegarde.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable -q radar-readsb radar-adsb
@@ -90,5 +94,12 @@ if any(s["etat"] != "connectee" for s in sources):
     print("Copie ces lignes dans la discussion, avec le résultat de :\n  sudo journalctl -u radar-readsb -u radar-adsb -n 30 --no-pager")
 PY
 echo
-echo "Terminé. Ouvre sur ton téléphone ou ton PC : http://$(hostname -I | cut -d' ' -f1):$PORT"
+echo "Terminé. Ouvre sur ton téléphone ou ton PC : http://$IP:$PORT"
+SURE=$(python3 - "$PORT" <<'PY'
+import json, sys, urllib.request
+ouvrir = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+print(json.load(ouvrir(f"http://127.0.0.1:{sys.argv[1]}/api/config", timeout=5)).get("adresse_sure") or "")
+PY
+) || SURE=
+[ -z "$SURE" ] || echo "Adresse sécurisée, pour utiliser la position du téléphone : $SURE (certificat à installer d'abord, voir la page Station)"
 [ -f /etc/radar-adsb/sauvegarde.acces ] || echo "Pour sauvegarder le carnet chaque nuit : sudo radar-sauvegarde configurer"

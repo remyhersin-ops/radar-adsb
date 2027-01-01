@@ -1,9 +1,10 @@
-import contextlib, gzip, io, json, math, socket, struct, subprocess, sys, tempfile, threading, time, unittest, urllib.request
+import contextlib, gzip, io, json, math, socket, ssl, struct, subprocess, sys, tempfile, threading, time, unittest, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE))
 import carnet
+import certificat
 import configurer
 import recompter
 import sauvegarde
@@ -418,6 +419,49 @@ class Reseau(unittest.TestCase):
         finally:
             serveur.MUET_APRES_S = ancien
             pi.shutdown(); pi.server_close()
+
+    def test_https(self):
+        """Certificat accepté une fois l'autorité installée, et aucune clé servie."""
+        with tempfile.TemporaryDirectory() as d:
+            dossier = Path(d) / "certificat"
+            certificat.creer(dossier, "127.0.0.1")
+            self.assertFalse([f for f in dossier.iterdir() if "racine" in f.name and f.suffix == ".key"])
+            racine = (dossier / "racine.cer").read_bytes()
+            s = serveur.creer_serveur("127.0.0.1", 0, [serveur.SourceDemo(EXEMPLE)], {}, racine=racine)
+            serveur.securiser(s, dossier)
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+            base = f"https://127.0.0.1:{s.server_port}"
+            sortie = io.StringIO()
+            try:
+                with contextlib.redirect_stderr(sortie):
+                    # Un client qui ne négocie pas ne bloque pas les autres.
+                    muet = socket.create_connection(("127.0.0.1", s.server_port))
+                    ouvrir = lambda c: urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=c)).open
+                    with self.assertRaises(urllib.error.URLError):
+                        ouvrir(ssl.create_default_context())(base + "/api/config", timeout=5)
+                    lire = ouvrir(ssl.create_default_context(cadata=racine))
+                    self.assertEqual(lire(base + "/radar-adsb.cer", timeout=5).read(), racine)
+                    with self.assertRaises(urllib.error.HTTPError): lire(base + "/serveur.key", timeout=5)
+                    muet.close()
+                    time.sleep(.3)
+            finally:
+                s.shutdown(); s.server_close()
+            self.assertEqual(sortie.getvalue(), "")
+
+    def test_certificats_successifs(self):
+        """Dix ans sans rien refaire, et jamais plus de 825 jours par certificat (limite d'Apple)."""
+        with tempfile.TemporaryDirectory() as d:
+            dossier, t0 = Path(d) / "certificat", 1_800_000_000
+            certificat.creer(dossier, "192.0.2.1", t0)
+            subprocess.run(["openssl", "x509", "-inform", "DER", "-in", dossier / "racine.cer", "-out", Path(d) / "r.pem"], check=True)
+            for jours in (0, 788, 790, 2000, 3650, 3900):
+                f, t = certificat.actuel(dossier, t0 + jours * 86400), t0 + jours * 86400
+                r = subprocess.run(["openssl", "verify", "-x509_strict", "-purpose", "sslserver", "-verify_ip", "192.0.2.1", "-attime", str(t),
+                                    "-CAfile", Path(d) / "r.pem", f], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                debut, fin = (ssl.cert_time_to_seconds(x.split("=")[1]) for x in subprocess.run(
+                    ["openssl", "x509", "-noout", "-startdate", "-enddate", "-in", f], capture_output=True, text=True).stdout.splitlines())
+                self.assertLessEqual(fin - debut, 825 * 86400)
 
     def test_http(self):
         s = serveur.creer_serveur("127.0.0.1", 0, [serveur.SourceDemo(EXEMPLE)], {})

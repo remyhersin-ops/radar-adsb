@@ -34,6 +34,9 @@
 <main id="p-carte">
   <div class="cadre">
     <div class="reglages">
+      <div class="segments" id="repere" role="group" aria-label="Distances calculées depuis">
+        <button type="button" data-repere="maison" aria-pressed="true">Autour de la maison</button><button type="button" data-repere="moi" aria-pressed="false">Autour de moi</button>
+      </div>
       <label>Portée<select id="portee"></select></label>
       <label>Vecteurs<select id="vecteurs">
         <option value="0">Masqués</option><option value="1">1 min</option><option value="2" selected>2 min</option><option value="5">5 min</option><option value="10">10 min</option>
@@ -47,6 +50,7 @@
       </select></label>
       <label>Couleurs<select id="couleurs"><option value="altitude">Altitude</option><option value="source">Source</option></select></label>
     </div>
+    <div id="lieu" role="status" hidden><p></p><div></div></div>
     <div class="zone">
       <div id="carte" aria-label="Carte des avions"></div>
       <div class="outils">
@@ -144,6 +148,15 @@
   <section class="panneau"><h2>Réception</h2><dl class="mesures" id="st-chiffres"></dl><p id="st-note"></p></section>
   <section class="panneau"><h2>Portée par direction</h2><div id="st-portee"></div></section>
   <section class="panneau"><h2>Application</h2><dl class="mesures" id="st-app"></dl></section>
+ <section class="panneau" id="st-sure" hidden><h2>Position du téléphone</h2>
+    <p>« Autour de moi » demande l’adresse sécurisée. Une seule fois par appareil, sur iPhone ou iPad, avec Safari :</p>
+    <ol>
+      <li>Touche « Télécharger le certificat », puis Autoriser.</li>
+      <li>Dans les 8 minutes, ouvre Réglages, « Profil téléchargé », puis Installer.</li>
+      <li>Dans Réglages, Général, Informations, « Réglages des certificats », active « Radar ADS-B ».</li>
+      <li>Ouvre l’adresse sécurisée et ajoute-la à l’écran d’accueil.</li>
+    </ol>
+    <div class="actions"><a href="/radar-adsb.cer">Télécharger le certificat</a><a id="st-adresse">Adresse sécurisée</a></div></section>
   <section class="panneau"><h2>Sauvegarde du carnet</h2><p id="st-sauvegarde"></p><dl class="mesures" id="st-copie"></dl><div class="actions"><a href="/api/sauvegarde" download>Télécharger une copie</a></div></section>
 </main>
 <script src="/vendor/leaflet.js"></script>
@@ -153,6 +166,7 @@
 <script src="/types.js"></script>
 <script src="/instruments.js"></script>
 <script src="/photos.js"></script>
+<script src="/repere.js"></script>
 <script src="/app.js"></script>
 <script src="/pages.js"></script>
 </body>

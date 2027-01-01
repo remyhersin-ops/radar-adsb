@@ -11,6 +11,7 @@ import math
 import re
 import signal
 import sqlite3
+import ssl
 import sys
 import tempfile
 import threading
@@ -20,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
+import certificat
 import sauvegarde
 from carnet import Carnet
 
@@ -45,6 +47,7 @@ FICHIERS = {
     "/avions.js": ("web/avions.js", "text/javascript; charset=utf-8"),
     "/photos.js": ("web/photos.js", "text/javascript; charset=utf-8"),
     "/pages.js": ("web/pages.js", "text/javascript; charset=utf-8"),
+    "/repere.js": ("web/repere.js", "text/javascript; charset=utf-8"),
     "/types.js": ("web/types.js", "text/javascript; charset=utf-8"),
     "/instruments.js": ("web/instruments.js", "text/javascript; charset=utf-8"),
     "/fond.json": ("web/fond.json", "application/json; charset=utf-8"),
@@ -470,13 +473,39 @@ class Serveur(ThreadingHTTPServer):
 
     def handle_error(self, request, client_address):
         # Un navigateur qui coupe la connexion n'est pas une erreur : rien dans le journal.
-        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError, ssl.SSLError)):
             super().handle_error(request, client_address)
 
 
-def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
+def securiser(serveur, dossier):
+    """Passe un serveur en https. Le certificat suivant est chargé tout seul quand son tour vient."""
+    contexte = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+
+    def charger():
+        fichier = certificat.actuel(dossier)
+        if not fichier:
+            raise OSError("certificat absent")
+        contexte.load_cert_chain(fichier, Path(dossier) / "serveur.key")
+
+    def veiller():
+        while True:
+            time.sleep(86400)
+            try:
+                charger()
+            except OSError as e:
+                print(f"adresse sécurisée : {e}", file=sys.stderr, flush=True)
+
+    charger()
+    # La négociation se fait dans le fil de chaque client : un client lent ne bloque pas les autres.
+    serveur.socket = contexte.wrap_socket(serveur.socket, server_side=True, do_handshake_on_connect=False)
+    threading.Thread(target=veiller, daemon=True).start()
+
+
+def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racine=None):
     contenus = {url: ((RACINE / chemin).read_bytes(), mime)
                 for url, (chemin, mime) in FICHIERS.items()}
+    if racine:  # certificat public à installer sur le téléphone ; la clé, elle, n'est jamais servie
+        contenus["/radar-adsb.cer"] = (racine, "application/x-x509-ca-cert")
     copie_en_cours = threading.Lock()
 
     class Requete(BaseHTTPRequestHandler):
@@ -574,6 +603,9 @@ def lire_config(chemin):
         raise ValueError("« ecoute_adresse » n'est pas renseignée")
     if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
         raise ValueError("« ecoute_port » doit être un nombre entre 1 et 65535")
+    sur = config.get("https_port")
+    if sur is not None and (isinstance(sur, bool) or not isinstance(sur, int) or not 0 < sur < 65536):
+        raise ValueError("« https_port » doit être un nombre entre 1 et 65535, ou null")
     centre = config.get("carte", {}).get("centre")
     if centre is not None and position(dict(zip(("lat", "lon"), centre))) is None:
         raise ValueError("« carte.centre » doit être de la forme [latitude, longitude]")
@@ -608,8 +640,21 @@ def main():
         if config.get("dossier_donnees") and locale.get("url") and not args.demo:
             carnet = Carnet(Path(config["dossier_donnees"]) / "carnet.db", sources, fusionner, fiches,
                             config.get("aeroport"), config.get("replay_jours", 7))
-        serveur = creer_serveur(config["ecoute_adresse"], config["ecoute_port"],
-                                sources, config.get("carte", {}), fiches, carnet)
+        carte, racine = config.get("carte", {}), None
+        sur, dossier = config.get("https_port"), Path(args.config).parent / "certificat"
+        serveur_sur = None
+        if sur and certificat.adresse(dossier):
+            try:  # sans adresse sécurisée, l'application marche quand même
+                racine = (dossier / "racine.cer").read_bytes()
+                serveur_sur = creer_serveur(config["ecoute_adresse"], sur, sources, carte, fiches, carnet, racine)
+                securiser(serveur_sur, dossier)
+                carte["adresse_sure"] = f"https://{certificat.adresse(dossier)}:{sur}/"
+            except OSError as e:
+                print(f"Adresse sécurisée indisponible : {e}", file=sys.stderr, flush=True)
+                if serveur_sur:
+                    serveur_sur.server_close()
+                serveur_sur = racine = None
+        serveur = creer_serveur(config["ecoute_adresse"], config["ecoute_port"], sources, carte, fiches, carnet, racine)
     except (OSError, ValueError, KeyError, sqlite3.Error) as e:
         sys.exit(f"Démarrage impossible : {e}")
     for source in sources:
@@ -618,6 +663,9 @@ def main():
         carnet.demarrer()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print(f"Radar ADS-B à l'écoute sur {config['ecoute_adresse']}:{config['ecoute_port']}", flush=True)
+    if serveur_sur:
+        threading.Thread(target=serveur_sur.serve_forever, daemon=True).start()
+        print(f"Adresse sécurisée : {carte['adresse_sure']}", flush=True)
     try:
         serveur.serve_forever()
     except KeyboardInterrupt:
