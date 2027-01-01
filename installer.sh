@@ -48,6 +48,11 @@ if curl -fsSL -o "$DEST/operators.new" https://raw.githubusercontent.com/wiedeho
 else
   echo "Noms des compagnies non téléchargés : la fiche s'affichera sans eux."
 fi
+if curl -fsSL -o "$DEST/rares.new" https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv; then
+  mv "$DEST/rares.new" "$DEST/rares.csv"
+else
+  echo "Liste des avions rares non téléchargée : le journal notera les militaires et les urgences."
+fi
 
 echo "== 4/4 Application et démarrage automatique"
 id radar-adsb >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin radar-adsb

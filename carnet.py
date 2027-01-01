@@ -20,6 +20,9 @@ ECRITURE_S = 60
 PASSAGE_S = 30 * 60   # au-delà de cette absence, c'est un nouveau passage
 METEO_S = 15 * 60
 KM = 1.852
+IMAGES_MAX = 360      # une heure de replay gardée en mémoire si le disque refuse l'écriture
+URGENCES = ("7500", "7600", "7700")
+JOURNAL_JOURS = 365
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS avions(hex TEXT PRIMARY KEY, immat TEXT, type TEXT, modele TEXT, compagnie TEXT,
@@ -31,9 +34,14 @@ CREATE TABLE IF NOT EXISTS images(t INTEGER PRIMARY KEY, n INT, d BLOB);
 CREATE TABLE IF NOT EXISTS mouvements(t INT, sens TEXT, hex TEXT, indicatif TEXT, immat TEXT, type TEXT,
   compagnie TEXT, piste TEXT, code TEXT, ville TEXT);
 CREATE INDEX IF NOT EXISTS mouvements_t ON mouvements(t);
+CREATE TABLE IF NOT EXISTS journal(hex TEXT, genre TEXT, debut INT, fin INT, indicatif TEXT, immat TEXT, type TEXT,
+  modele TEXT, exploitant TEXT, categorie TEXT, source TEXT, km_min REAL, altitude INT, PRIMARY KEY(hex, genre, debut));
+CREATE INDEX IF NOT EXISTS journal_debut ON journal(debut);
 """
 CHAMPS = ("hex", "immat", "type", "modele", "compagnie", "indicatif", "militaire", "premiere", "derniere",
           "passages", "km_min", "alt_max")
+EVENEMENT = ("hex", "genre", "debut", "fin", "indicatif", "immat", "type", "modele", "exploitant", "categorie",
+             "source", "km_min", "altitude")
 # Au-delà de ces valeurs, c'est un message mal décodé et non un record.
 PLAFONDS = {"loin": 600, "haut": 60000, "rapide": 1300}
 
@@ -129,8 +137,15 @@ class Carnet:
             db.executescript(SCHEMA)
             self.records = {n: {"valeur": v, "hex": h, "indicatif": i, "type": ty, "t": t}
                             for n, v, h, i, ty, t in db.execute("SELECT * FROM records")}
+            # Un redémarrage ne commence pas un nouveau passage pour les avions encore là.
+            self._en_vue = {h: {"t": t} for h, t in db.execute(
+                "SELECT hex, derniere FROM avions WHERE derniere > (SELECT MAX(derniere) FROM avions) - ?", (PASSAGE_S,))}
+            self._evenements = {(x[0], x[1]): dict(zip(EVENEMENT, x)) for x in db.execute(
+                f"SELECT {','.join(EVENEMENT)} FROM journal WHERE fin > (SELECT MAX(fin) FROM journal) - ? ORDER BY debut",
+                (PASSAGE_S,))}
         db.close()
         self._records_sales = set()
+        self._evenements_sales, self._codes_urgence = set(), {}
 
     def _base(self):
         db = sqlite3.connect(self.chemin, timeout=20)
@@ -171,14 +186,16 @@ class Carnet:
 
     def observer(self, t):
         etat, avions = self.sources[0].lire()
+        tous = self.fusionner(self.sources)["avions"]
         with self._verrou:
             if etat["etat"] == "connectee":
                 self._noter(avions, t)
                 if t - self._image_a >= IMAGE_S:
                     self._image_a = t
                     self._photographier(avions, t)
+            self._consigner(avions if etat["etat"] == "connectee" else [], tous, t)
         if self.aeroport:
-            self._surveiller(self.fusionner(self.sources)["avions"], t)
+            self._surveiller(tous, t)
         if t - self._ecrit_a >= ECRITURE_S:
             self.ecrire(t)
 
@@ -217,6 +234,44 @@ class Carnet:
         for code in [c for c, v in self._en_vue.items() if t - v["t"] > PASSAGE_S]:
             del self._en_vue[code]
 
+    def _consigner(self, locaux, tous, t):
+        """Journal : militaires et avions rares captés par l'antenne, codes d'urgence de toutes les sources."""
+        for a in locaux:
+            vue = self._en_vue.get(a["hex"])
+            if vue is None or vue["t"] != t:  # pas entendu à l'instant, ou pas encore confirmé
+                continue
+            if "remarquable" not in vue:
+                vue["remarquable"] = self.fiches.remarquable(a["hex"])
+            if vue["remarquable"]:
+                self._tracer(a, *vue["remarquable"], t)
+        codes = {}
+        for a in tous:
+            if a["squawk"] in URGENCES and a["vu_s"] <= 20 and not a["hex"].startswith("~"):
+                avant, n = self._codes_urgence.get(a["hex"], (None, 0))
+                n = n + 1 if avant == a["squawk"] else 1
+                codes[a["hex"]] = (a["squawk"], n)
+                if n >= 3:  # trois relevés de suite : un code mal décodé ne suffit pas
+                    self._tracer(a, a["squawk"], None, t)
+        self._codes_urgence = codes
+        for cle in [c for c, e in self._evenements.items() if t - e["fin"] > PASSAGE_S and c not in self._evenements_sales]:
+            del self._evenements[cle]
+
+    def _tracer(self, a, genre, categorie, t):
+        cle, km = (a["hex"], genre), a["distance_nm"] * KM if a["distance_nm"] is not None and a["position_recente"] else None
+        e = self._evenements.get(cle)
+        if e is None or t - e["fin"] > PASSAGE_S:
+            f = self.fiches.identite(a)
+            e = self._evenements[cle] = {
+                "hex": a["hex"], "genre": genre, "debut": int(t), "fin": int(t), "indicatif": None,
+                "immat": a["immat"] or f.get("immat"), "type": a["type"] or f.get("type"), "modele": a["modele"] or f.get("modele"),
+                "exploitant": f.get("compagnie") or f.get("proprietaire"), "categorie": categorie,
+                "source": a["source"], "km_min": None, "altitude": a["altitude_ft"]}
+            self._ecrit_a = 0  # un événement est écrit tout de suite
+        e["fin"], e["indicatif"] = int(t), a["indicatif"] or e["indicatif"]
+        if km is not None and (e["km_min"] is None or km < e["km_min"]):
+            e["km_min"], e["altitude"] = km, a["altitude_ft"]
+        self._evenements_sales.add(cle)
+
     def _photographier(self, avions, t):
         image = [[a["hex"], a["indicatif"] or a["immat"] or "", a["type"] or "", round(a["lat"], 4), round(a["lon"], 4),
                   "sol" if a["au_sol"] else a["altitude_ft"], None if a["cap"] is None else round(a["cap"]),
@@ -252,7 +307,33 @@ class Carnet:
             mouvements, self._mouvements = self._mouvements, []
             vus, self._vus = self._vus, set()
             records, self._records_sales = self._records_sales, set()
+            evenements = {c: dict(self._evenements[c]) for c in self._evenements_sales}
+            self._evenements_sales = set()
             self._ecrit_a = t
+        try:
+            self._enregistrer(t, sales, images, mouvements, vus, records, evenements)
+        except Exception:
+            self._reprendre(sales, images, mouvements, vus, records, evenements)
+            raise
+
+    def _reprendre(self, sales, images, mouvements, vus, records, evenements):
+        """L'écriture a échoué : tout est gardé en mémoire pour l'essai suivant."""
+        with self._verrou:
+            for code, s in sales.items():
+                n = self._sales.get(code)
+                if n:
+                    n["debut"], n["passages"] = s["debut"], n["passages"] + s["passages"]
+                    n["km"] = min((k for k in (n["km"], s["km"]) if k is not None), default=None)
+                    n["alt"] = max((k for k in (n["alt"], s["alt"]) if k is not None), default=None)
+                else:
+                    self._sales[code] = s
+            self._images = (images + self._images)[-IMAGES_MAX:]
+            self._mouvements = mouvements + self._mouvements
+            self._vus |= vus
+            self._records_sales |= records
+            self._evenements_sales |= {c for c in evenements if c in self._evenements}
+
+    def _enregistrer(self, t, sales, images, mouvements, vus, records, evenements):
         db = self._base()
         try:
             with db:
@@ -277,11 +358,14 @@ class Carnet:
                     r = self.records[n]
                     db.execute("INSERT OR REPLACE INTO records VALUES(?,?,?,?,?,?)",
                                (n, r["valeur"], r["hex"], r["indicatif"], r["type"], r["t"]))
+                db.executemany(f"INSERT OR REPLACE INTO journal({','.join(EVENEMENT)}) VALUES({','.join('?' * len(EVENEMENT))})",
+                               [[e[c] for c in EVENEMENT] for e in evenements.values()])
                 if self._purge != jour_de(t):
-                    self._purge = jour_de(t)
+                    db.execute("DELETE FROM journal WHERE debut<?", (int(t) - JOURNAL_JOURS * 86400,))
                     db.execute("DELETE FROM vus WHERE jour<?", (jour_de(t - 2 * 86400),))
                     db.execute("DELETE FROM images WHERE t<?", (int(t) - self.jours * 86400,))
                     db.execute("DELETE FROM mouvements WHERE t<?", (int(t) - 90 * 86400,))
+            self._purge = jour_de(t)
         finally:
             db.close()
 
@@ -300,6 +384,10 @@ class Carnet:
     def avion(self, code):
         x = self._lire(f"SELECT {','.join(CHAMPS)} FROM avions WHERE hex=?", code)
         return dict(zip(CHAMPS, x[0])) if x else None
+
+    def journal(self):
+        return {"conserve_jours": JOURNAL_JOURS, "evenements": [dict(zip(EVENEMENT, x)) for x in self._lire(
+            f"SELECT {','.join(EVENEMENT)} FROM journal ORDER BY debut DESC LIMIT 1000")]}
 
     def tableau(self):
         with self._verrou:

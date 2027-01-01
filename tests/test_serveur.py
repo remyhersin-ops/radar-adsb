@@ -1,4 +1,4 @@
-import gzip, json, math, sys, tempfile, threading, time, unittest, urllib.request
+import contextlib, gzip, io, json, math, socket, struct, sys, tempfile, threading, time, unittest, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
@@ -74,6 +74,29 @@ class Divers(unittest.TestCase):
         self.assertEqual((a["source"], a["indicatif"], a["altitude_ft"], a["type"], a["lat"], a["position_source"]),
                          ("locale", "LOC1", 1000, "A320", 50, "1090 UK"))
 
+    def test_fusion_position_plus_fraiche(self):
+        """L'antenne n'entend plus l'avion : la position et les mesures de l'autre source prennent le relais."""
+        class S:
+            def __init__(s, n, b): s.n, s.b = n, b
+            def lire(s): return {"nom": s.n}, [serveur.normaliser(s.b, s.n)]
+        vieux = {"hex": "aaaaaa", "alt_baro": 37000, "track": 90, "ias": 250, "rssi": -20, "lat": 50, "lon": 3}
+        frais = {"hex": "aaaaaa", "alt_baro": 33000, "track": 180, "lat": 50.1, "lon": 3.5, "seen": 1, "seen_pos": 1}
+        a, = serveur.fusionner([S("locale", {**vieux, "seen": 50, "seen_pos": 55}), S("1090 UK", frais)])["avions"]
+        self.assertEqual((a["lat"], a["altitude_ft"], a["cap"], a["tech"], a["position_source"]), (50.1, 33000, 180, {"rssi": -20}, "1090 UK"))
+        a, = serveur.fusionner([S("locale", {**vieux, "seen": 2, "seen_pos": 4}), S("1090 UK", frais)])["avions"]
+        self.assertEqual((a["lat"], a["altitude_ft"], a["cap"]), (50, 37000, 90))
+
+    def test_alleger(self):
+        def avion(code, source, lat, **k):
+            return serveur.normaliser({"hex": code, "lat": lat, "lon": 3, "mach": .8, **k}, source)
+        def trafic():
+            return {"sources": [{"nom": "locale"}, {"nom": "1090 UK"}], "avions": [
+                avion("aaaaaa", "locale", 53), avion("bbbbbb", "1090 UK", 50.5), avion("cccccc", "1090 UK", 53), avion("dddddd", "1090 UK", 54)]}
+        r = serveur.alleger(trafic(), [50, 3], 100, "dddddd")
+        self.assertEqual([(a["hex"], bool(a["tech"])) for a in r["avions"]], [("aaaaaa", True), ("bbbbbb", False), ("dddddd", True)])
+        self.assertEqual((r["total"], [s["avions"] for s in r["sources"]]), (4, [1, 3]))
+        self.assertEqual(len(serveur.alleger(trafic(), [50, 3], None, "")["avions"]), 4)
+
 
 class Memoire(unittest.TestCase):
     CONF = json.loads((serveur.RACINE / "config.exemple.json").read_text())
@@ -129,6 +152,55 @@ class Memoire(unittest.TestCase):
         self.carnet.observer(1_700_000_005)
         self.carnet.ecrire(1_700_000_010)
         self.assertEqual(self.carnet.avions()["avions"], [])
+
+    def test_redemarrage_meme_passage(self):
+        T = 1_700_000_000
+        self.bruts = [self.avion()]
+        for k in range(3): self.carnet.observer(T + 5 * k)
+        self.carnet.ecrire(T + 15)
+        suite = self.ouvrir()
+        for k in range(8, 11): suite.observer(T + 5 * k)
+        suite.ecrire(T + 60)
+        self.assertEqual(suite.avion("4ca80b")["passages"], 1)
+        for k in range(3): suite.observer(T + 7200 + 5 * k)
+        suite.ecrire(T + 7300)
+        self.assertEqual(suite.avion("4ca80b")["passages"], 2)
+
+    def test_ecriture_impossible(self):
+        T, vrai = 1_700_000_000, self.carnet.chemin
+        self.carnet._ecrit_a = T
+        self.bruts = [self.avion()]
+        for k in range(3): self.carnet.observer(T + 5 * k)
+        self.carnet.chemin = self.d.name  # un dossier : SQLite refuse
+        with self.assertRaises(carnet.sqlite3.Error): self.carnet.ecrire(T + 15)
+        self.carnet.observer(T + 20)
+        self.carnet.chemin = vrai
+        self.carnet.ecrire(T + 30)
+        a = self.carnet.avion("4ca80b")
+        self.assertEqual((a["passages"], a["premiere"], a["derniere"]), (1, T + 5, T + 20))
+        self.assertEqual(len(json.loads(self.carnet.heure_replay(T))["images"]), 3)
+        self.assertIsNotNone(self.carnet.tableau()["records"]["loin"])
+
+    def test_journal(self):
+        T = 1_700_000_000
+        (Path(self.d.name) / "aircraft.csv").write_text("000000;;;10;;;Miscode - VARIOUS;\n3B7777;F-RAFA;A332;10;AIRBUS;2018;Armee;\n4CA80B;EI-X;B738;00;BOEING;2010;Ryanair;\n")
+        (Path(self.d.name) / "rares.csv").write_text("$ICAO,a,b,c,d,#CMPG,1,2,3,Category,l\nABCDE1,,,,,Civ,,,,Historic,\nABCDE2,,,,,Civ,,,,PIA,\n")
+        c = self.ouvrir()
+        ordinaires = [self.avion(), self.avion(hex="000000"), self.avion(hex="abcde2")]
+        self.bruts = ordinaires + [self.avion(hex="3b7777"), self.avion(hex="abcde1", r_dst=20), self.avion(hex="4ca80c", squawk="7600")]
+        c.observer(T)
+        c.observer(T + 5)
+        self.bruts = ordinaires + [self.avion(hex="3b7777"), self.avion(hex="abcde1", r_dst=10), self.avion(hex="4ca80b", squawk="7700")]
+        for k in range(2, 6): c.observer(T + 5 * k)
+        c.ecrire(T + 30)
+        j = {(e["hex"], e["genre"]): e for e in c.journal()["evenements"]}
+        self.assertEqual(set(j), {("3b7777", "militaire"), ("abcde1", "rare"), ("4ca80b", "7700")})
+        self.assertAlmostEqual(j["abcde1", "rare"]["km_min"], 18.52)
+        self.assertEqual((j["abcde1", "rare"]["categorie"], j["3b7777", "militaire"]["immat"]), ("Historic", "F-RAFA"))
+        suite = self.ouvrir()  # un redémarrage prolonge l'événement au lieu d'en créer un autre
+        for k in range(8, 12): suite.observer(T + 5 * k)
+        suite.ecrire(T + 60)
+        self.assertEqual(len(suite.journal()["evenements"]), 3)
 
     def test_atterrissage_et_survol(self):
         T, seuil, c = 1_700_000_000, (50.5685, 3.12223), math.radians(257.3)
@@ -251,6 +323,16 @@ class Reseau(unittest.TestCase):
         lire = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
         base = f"http://127.0.0.1:{s.server_port}"
         self.assertEqual(len(json.load(lire(base + "/api/avions"))["avions"]), 11)
+        self.assertEqual(lire(base + "/icone.png").read(4), b"\x89PNG")
+        sortie = io.StringIO()
+        with contextlib.redirect_stderr(sortie):  # un navigateur qui coupe ne laisse pas de trace
+            c = socket.create_connection(("127.0.0.1", s.server_port))
+            c.sendall(b"GET /api/config HTTP/1.1\r\nHost: x\r\n\r\n")
+            c.recv(999)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            c.close()
+            time.sleep(.3)
+        self.assertEqual(sortie.getvalue(), "")
         with self.assertRaises(urllib.error.HTTPError) as e: lire(base + "/../serveur.py")
         self.assertEqual(e.exception.code, 404)
         s.shutdown(); s.server_close()

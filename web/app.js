@@ -138,13 +138,24 @@ function placerEtiquettes() {
   items.sort((x, y) => rang(y) - rang(x) || (x.a.km ?? 1e9) - (y.a.km ?? 1e9));
   const pris = items.map(({ p }) => [p.x - 9, p.y - 9, 18, 18]);
   const libre = (r, propre) => !pris.some((o, k) => o !== propre && r[0] < o[0] + o[2] + 3 && r[0] + r[2] > o[0] - 3 && r[1] < o[1] + o[3] + 3 && r[1] + r[3] > o[1] - 3);
-  const dedans = (r) => r[0] > 2 && r[1] > 2 && r[0] + r[2] < taille.x - 54 && r[1] + r[3] < taille.y - 2;
+  const dedans = (r) => r[0] > 2 && r[1] > 2 && r[0] + r[2] < taille.x - 2 && r[1] + r[3] < taille.y - 2;
   const silhouettes = pris.slice();
+  // Les boutons et le compteur posés sur la carte sont aussi des obstacles.
+  const cadre = $("carte").getBoundingClientRect();
+  for (const o of document.querySelectorAll(".outils, #couverture, #carte .leaflet-control-attribution")) {
+    const b = o.getBoundingClientRect();
+    if (b.width) pris.push([b.left - cadre.left, b.top - cadre.top, b.width, b.height]);
+  }
   items.forEach((i, n) => {
     const places = [[17, -i.h / 2], [-i.w - 17, -i.h / 2], [-i.w / 2, -i.h - 16], [-i.w / 2, 16]];
     const rect = ([x, y]) => [i.p.x + x, i.p.y + y, i.w, i.h];
-    const ok = places.filter((q) => libre(rect(q), silhouettes[n]));
-    const place = ok.find((q) => dedans(rect(q))) || ok[0] || (rang(i) ? places[0] : null);
+    let place = places.find((q) => dedans(rect(q)) && libre(rect(q), silhouettes[n]));
+    // L'avion choisi et les urgences gardent toujours leur étiquette, ramenée dans le cadre si leur avion y est.
+    if (!place && rang(i) && i.p.x >= 0 && i.p.y >= 0 && i.p.x <= taille.x && i.p.y <= taille.y) {
+      const borne = (v, max) => Math.max(3, Math.min(max, v));
+      place = places.find((q) => dedans(rect(q)))
+        || [borne(i.p.x + places[0][0], taille.x - i.w - 3) - i.p.x, borne(i.p.y + places[2][1], taille.y - i.h - 3) - i.p.y];
+    }
     if (!place) { i.e.style.visibility = "hidden"; return; }
     i.e.style.left = place[0] + "px";
     i.e.style.top = place[1] + "px";
@@ -168,6 +179,7 @@ function choisirPortee(v) {
   const a = tous.find((x) => x.hex === choisi);
   if (a && !aPortee(a)) { choisi = null; auto = true; }
   afficher();
+  actualiser(true);
 }
 /* Les noms de lieux qui se chevauchent sont masqués, les grandes villes passent d'abord. */
 function placerLieux() {
@@ -205,6 +217,8 @@ function choisir(hex, main = true) {
   const a = tous.find((x) => x.hex === hex);
   if (a?.position_recente && !carte.getBounds().pad(-0.05).contains([a.lat, a.lon])) carte.panTo([a.lat, a.lon]);
   afficher();
+  // Les mesures techniques du flux agrégé ne sont envoyées que pour l'avion choisi.
+  if (a && a.source !== "locale") actualiser(true);
 }
 function ajouter(parent, balise, texte, classe) {
   const e = document.createElement(balise);
@@ -227,7 +241,11 @@ function completerFiche(a) {
   const clef = a.hex + (a.indicatif || "");
   if (!fiches.has(clef)) {
     fiches.set(clef, null);
-    lireJSON("/api/fiche/" + encodeURIComponent(a.hex)).then((f) => { fiches.set(clef, f); fiche(); }).catch(() => setTimeout(() => fiches.delete(clef), 30000));
+    lireJSON("/api/fiche/" + encodeURIComponent(a.hex)).then((f) => {
+      fiches.set(clef, f); fiche();
+      // Le trajet vient d'un service extérieur, parfois lent : il complète la fiche quand il arrive.
+      if (!f.trajet && a.indicatif && page !== "replay") lireJSON("/api/trajet/" + encodeURIComponent(a.hex)).then((t) => { f.trajet = t.trajet; fiche(); }).catch(() => {});
+    }).catch(() => setTimeout(() => fiches.delete(clef), 30000));
   }
   return fiches.get(clef) || {};
 }
@@ -412,7 +430,7 @@ function trier(x, y) {
   return (typeof a === "string" ? a.localeCompare(b) : a - b) * tri.sens;
 }
 function liste(visibles) {
-  $("trafic-titre").textContent = `Trafic : ${visibles.length} sur ${tous.length}`;
+  $("trafic-titre").textContent = `Trafic : ${visibles.length} sur ${page === "replay" ? tous.length : total}`;
   for (const b of document.querySelectorAll("[data-tri]")) {
     if (b.dataset.tri === tri.cle) b.parentElement.setAttribute("aria-sort", tri.sens > 0 ? "ascending" : "descending");
     else b.parentElement.removeAttribute("aria-sort");
@@ -461,7 +479,7 @@ function afficher() {
   const visibles = tous.filter(garde);
   const poses = visibles.filter((a) => a.position_recente);
   dessinerCarte(poses);
-  $("s-total").textContent = tous.length;
+  $("s-total").textContent = page === "replay" ? tous.length : total;
   $("s-proche").textContent = nf(tous[0]?.km ?? null, " km", 1);
   $("s-15").textContent = tous.filter(FILTRES.proche).length;
   $("couverture").textContent = `${poses.length} positionnés, ${visibles.length - poses.length} sans position`;
@@ -492,20 +510,23 @@ function reglerAltitudes() {
 }
 
 /* Page Station, inspirée de l'accueil d'adsb.im */
+const PAGES = ["carte", "replay", "carnet", "aeroport", "journal", "station"];
 function ouvrir(p) {
   const avant = page;
   page = p;
   document.body.dataset.page = p;
-  for (const k of ["carte", "replay", "carnet", "aeroport", "station"]) $("o-" + k).setAttribute("aria-pressed", k === p);
-  for (const k of ["carnet", "aeroport", "station"]) $("p-" + k).hidden = k !== p;
+  for (const k of PAGES) $("o-" + k).setAttribute("aria-pressed", k === p);
+  for (const k of ["carnet", "aeroport", "journal", "station"]) $("p-" + k).hidden = k !== p;
   const surCarte = p === "carte" || p === "replay";
   $("p-carte").hidden = !surCarte;
   $("replay").hidden = p !== "replay";
+  if (p !== "journal") clearTimeout(suiteJournal);
   if (avant === "replay" || p === "replay") { tous = []; choisi = null; auto = true; Replay.fermer(); }
   if (surCarte) carte.invalidateSize();
   if (p === "replay") Replay.ouvrir();
   else if (p === "carnet") PageCarnet.ouvrir();
   else if (p === "aeroport") pageAeroport();
+  else if (p === "journal") pageJournal();
   else if (p === "station") { station().catch(() => {}); records(); }
   else { afficher(); actualiser(true); }
 }
@@ -577,19 +598,28 @@ async function lireJSON(url) {
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
+/* Seul le trafic utile à l'écran est demandé. 50 km au moins, pour les compteurs de proximité. */
+function adresseAvions() {
+  const p = new URLSearchParams();
+  if (centre && limite() !== Infinity) p.set("rayon", Math.max(50, limite()) + 2);
+  if (choisi) p.set("choisi", choisi);
+  return "/api/avions" + (p.size ? "?" + p : "");
+}
+let total = 0;
 async function actualiser(unique) {
   if (!document.hidden && page !== "replay") {
     let d = null;
-    try { d = await lireJSON("/api/avions"); }
+    try { d = await lireJSON(adresseAvions()); }
     catch { etat("coupee", "Hors ligne", "Application injoignable, positions non actualisées"); }
     if (d && page !== "replay") {
       recuA = performance.now();
+      total = d.total ?? d.avions.length;
       const premier = !tous.length && d.avions.length;
       tous = d.avions.map((a) => ({ ...a, classe: Avions.classe(a), pays: Avions.pays(a), km: distance(a) }))
         .sort((a, b) => b.position_recente - a.position_recente || (a.km ?? 1e9) - (b.km ?? 1e9) || a.hex.localeCompare(b.hex));
       const s = d.sources[0];
       majSources(d.sources);
-      const compte = (x) => tous.filter((a) => [a.source, ...(a.aussi || [])].includes(x.nom)).length;
+      const compte = (x) => x.avions ?? tous.filter((a) => [a.source, ...(a.aussi || [])].includes(x.nom)).length;
       // Une source secondaire en panne n'empêche pas l'autre : l'état principal le signale.
       const panne = d.sources.length > 1 && d.sources.some((x) => x.etat !== "connectee");
       if (s && d.sources.length > 1) etat(d.sources.every((x) => x.etat === "coupee") ? "coupee" : panne ? "partiel" : "connectee",
@@ -660,7 +690,7 @@ async function demarrer() {
     tri = { cle, sens: tri.cle === cle ? -tri.sens : 1 };
     afficher();
   };
-  for (const k of ["carte", "replay", "carnet", "aeroport", "station"]) $("o-" + k).onclick = () => ouvrir(k);
+  for (const k of PAGES) $("o-" + k).onclick = () => ouvrir(k);
   fond().catch(() => {});
   actualiser();
   mouvement();

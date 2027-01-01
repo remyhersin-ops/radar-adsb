@@ -3,7 +3,7 @@
 Carte en direct des avions reçus par une antenne ADS-B, à installer sur une petite machine Debian (ARM64 ou x86-64, 1 Go de mémoire).
 L'application lit le `aircraft.json` d'un récepteur readsb ou tar1090, et peut y ajouter un flux agrégé au format Beast.
 
-Carte et fiche avec photo, replay, carnet de spotter, records, arrivées et départs d'un aéroport.
+Carte et fiche avec photo, replay, carnet de spotter, records, arrivées et départs d'un aéroport, journal des avions rares, des militaires et des codes d'urgence.
 
 ## Installer ou mettre à jour
 
@@ -24,4 +24,4 @@ La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pa
 
 ## Données
 
-Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Photos : Planespotters.net. Trajets : adsb.im. Météo : MET Norway. Fond de carte : Natural Earth. Carte : Leaflet.
+Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : adsb.im. Météo : MET Norway. Fond de carte : Natural Earth. Carte : Leaflet.
