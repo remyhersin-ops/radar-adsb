@@ -176,6 +176,7 @@ th[aria-sort="ascending"] button::after { content: " ↑"; } th[aria-sort="desce
 #p-station p { font-size: 13px; color: var(--doux); }
 .source { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) minmax(0, 1fr); gap: 2px 12px; padding: 10px 0; border-top: 1px solid var(--trait); }
 .source span:last-child { text-align: right; }
+#st-sauvegarde { margin-bottom: 8px; } #p-station p.ok { color: var(--ok); font-weight: 600; } #p-station p.att { color: var(--attention); font-weight: 600; } #p-station p.pan { color: var(--panne); font-weight: 600; }
 .source .ok { color: var(--ok); font-weight: 600; } .source .att { color: var(--attention); font-weight: 600; } .source .pan { color: var(--panne); font-weight: 600; }
 .secteur { display: grid; grid-template-columns: 84px minmax(0, 1fr) 60px; align-items: center; gap: 10px; min-height: 28px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .secteur i { display: block; height: 12px; border-radius: 0 4px 4px 0; background: var(--accent); }

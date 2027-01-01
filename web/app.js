@@ -544,6 +544,7 @@ async function station() {
     const l = ajouter(src, "div", undefined, "source");
     ajouter(l, "span", n); ajouter(l, "span", etatTexte, classe); ajouter(l, "span", detail);
   };
+  sauvegarde(d.sauvegarde);
   const s = d.sources[0];
   for (const x of d.sources) ligne(nomSource(x.nom), ETATS[x.etat], x.etat === "connectee" ? "ok" : x.etat === "coupee" ? "pan" : "att", `${x.avions} avions`);
   if (!s) ligne("Antenne locale", "À configurer", "att", "–");
@@ -570,6 +571,20 @@ async function station() {
     ["Mémoire", nf(d.memoire_mo, " Mo")],
     ["En marche", d.marche_s === null ? "–" : j ? `${j} j ${h % 24} h` : h ? `${h} h` : `${Math.floor(d.marche_s / 60)} min`],
   ]);
+}
+
+/* La sauvegarde passe chaque nuit : au-delà de 36 h sans réussite, il y a un problème. */
+function sauvegarde(s) {
+  const p = $("st-sauvegarde"), poser = (classe, texte) => { p.className = classe; p.textContent = texte; };
+  const retard = s?.reussie && Date.now() / 1000 - s.reussie > 36 * 3600;
+  if (!s) poser("att", "Pas encore réglée. Aucune copie automatique.");
+  else if (s.erreur) poser("pan", `Le dernier essai, ${quand(s.essai)}, a échoué : ${s.erreur}.`);
+  else if (retard) poser("pan", "En retard : aucune copie réussie depuis plus d’un jour et demi.");
+  else poser("ok", "À jour. Une copie part chaque nuit.");
+  mesures($("st-copie"), s?.reussie ? [
+    ["Dernière réussie", quand(s.reussie)], ["Avions sauvegardés", nf(s.avions)],
+    ["Taille", s.octets >= 1e6 ? nf(s.octets / 1e6, " Mo", 1) : nf(Math.max(1, Math.round(s.octets / 1e3)), " ko")], ["Copies gardées", nf(s.copies)],
+  ] : []);
 }
 
 const ETATS = { connectee: "Direct", connexion: "Connexion", demo: "Données figées", simulation: "Simulation", figee: "Figé", coupee: "Injoignable", muette: "Aucun message" };

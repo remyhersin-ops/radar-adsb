@@ -12,6 +12,7 @@ import re
 import signal
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -19,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
+import sauvegarde
 from carnet import Carnet
 
 RACINE = Path(__file__).resolve().parent
@@ -453,13 +455,14 @@ def memoire_mo():
 DEMARRAGE = time.monotonic()
 
 
-def etat_station(sources):
+def etat_station(sources, carnet=None):
     lignes = []
     for source in sources:
         etat, avions = source.lire()
         lignes.append({**etat, **source.station.resume(), "avions": len(avions),
                        "positions": sum(a["position_recente"] for a in avions)})
-    return {"sources": lignes, "memoire_mo": memoire_mo(), "marche_s": round(time.monotonic() - DEMARRAGE)}
+    return {"sources": lignes, "memoire_mo": memoire_mo(), "marche_s": round(time.monotonic() - DEMARRAGE),
+            "sauvegarde": sauvegarde.lire_etat(Path(carnet.chemin).parent) if carnet else None}
 
 
 class Serveur(ThreadingHTTPServer):
@@ -474,6 +477,7 @@ class Serveur(ThreadingHTTPServer):
 def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
     contenus = {url: ((RACINE / chemin).read_bytes(), mime)
                 for url, (chemin, mime) in FICHIERS.items()}
+    copie_en_cours = threading.Lock()
 
     class Requete(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -489,7 +493,7 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
                     rayon = None
                 self._json(alleger(fusionner(sources), carte.get("centre"), rayon, demande.get("choisi", [""])[0], fiches))
             elif chemin == "/api/station":
-                self._json(etat_station(sources))
+                self._json(etat_station(sources, carnet))
             elif chemin.startswith(("/api/fiche/", "/api/trajet/")):
                 genre, code = chemin[5:].lower().split("/", 1)
                 avion = next((a for a in fusionner(sources)["avions"] if a["hex"] == code), None)
@@ -507,6 +511,8 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
                     self._introuvable()
             elif carnet and chemin == "/api/carnet":
                 self._json(carnet.avions())
+            elif carnet and chemin == "/api/sauvegarde":
+                self._telecharger()
             elif carnet and chemin == "/api/journal":
                 self._json(carnet.journal())
             elif carnet and chemin == "/api/records":
@@ -524,6 +530,14 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
             else:
                 self._introuvable()
 
+        def _telecharger(self):
+            """Une copie du carnet à garder sur son téléphone ou son PC. Une seule à la fois."""
+            with copie_en_cours, tempfile.TemporaryDirectory() as d:
+                copie = Path(d) / sauvegarde.nom_copie()
+                sauvegarde.copier(carnet.chemin, copie)
+                corps = copie.read_bytes()
+            self._repondre(200, corps, "application/octet-stream", copie.name)
+
         def _introuvable(self):
             self._repondre(404, b"Introuvable", "text/plain; charset=utf-8")
 
@@ -531,13 +545,15 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
             corps = json.dumps(objet, ensure_ascii=False, separators=(",", ":")).encode()
             self._repondre(200, corps, "application/json; charset=utf-8")
 
-        def _repondre(self, code, corps, mime):
-            compresse = len(corps) > 2000 and "gzip" in self.headers.get("Accept-Encoding", "")
+        def _repondre(self, code, corps, mime, fichier=None):
+            compresse = not fichier and len(corps) > 2000 and "gzip" in self.headers.get("Accept-Encoding", "")
             if compresse:
                 corps = gzip.compress(corps, 1)
             self.send_response(code)
             if compresse:
                 self.send_header("Content-Encoding", "gzip")
+            if fichier:
+                self.send_header("Content-Disposition", f'attachment; filename="{fichier}"')
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(corps)))
             self.send_header("Cache-Control", "no-cache")

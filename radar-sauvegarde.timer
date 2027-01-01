@@ -1,0 +1,9 @@
+[Unit]
+Description=Radar ADS-B, sauvegarde du carnet chaque nuit
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 Europe/Paris
+Persistent=true
+
+[Install]
+WantedBy=timers.target
