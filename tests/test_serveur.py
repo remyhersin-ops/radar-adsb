@@ -436,7 +436,7 @@ class Trajets(unittest.TestCase):
         self.fiches = serveur.Fiches("/nulle/part", None, f"http://127.0.0.1:{s.server_port}/callsign")
 
     def etat(self, indicatif, sens):
-        if indicatif: self.fiches.chercher_route(indicatif, 50.56, 3.1)
+        if indicatif: self.fiches.chercher_route(indicatif, 50.56, 3.1, lambda r: self.fiches.etapes(r, sens, "LFQQ"))
         etat, etapes = self.fiches.trajet_aeroport(indicatif, sens, "LFQQ")
         return etat, etapes and [e["ville"] for e in etapes]
 
@@ -451,6 +451,33 @@ class Trajets(unittest.TestCase):
         self.assertEqual(len(self.demandes), 4)  # une seule demande par indicatif, même inconnu
         self.panne = True
         self.assertEqual(self.etat("VOE8JV", "arrivee"), ("indisponible", None))
+
+    def test_second_service(self):
+        """La première réponse ne passe pas par Lille, ou le premier service est en panne : on demande au second."""
+        escale, demandes = serveur.Fiches._escale, []
+        bonne = [escale("BOD", "LFBD", "Bordeaux", 44.83, -0.7), escale("LIL", "LFQQ", "Lille", 50.56, 3.09)]
+        self.fiches.url_trajets = "http://127.0.0.1:1/"
+        self.fiches._demander_trajet = lambda *a: demandes.append(a[0]) or bonne
+        self.assertEqual(self.etat("EZS1343", "arrivee"), ("connu", ["Lille", "Genève"]))
+        self.assertEqual(demandes, [])
+        self.assertEqual(self.etat("EJU583N", "arrivee"), ("connu", ["Lille", "Bordeaux"]))
+        # Sur la carte, près de Milan, le même indicatif garde la route qui convient à la position.
+        self.assertEqual(self.fiches.trajet("EJU583N", 46.5, 8.0)[0]["code"], "MXP")
+        self.assertEqual(demandes, ["EJU583N"])
+        # Une route trouvée pour la carte n'empêche pas d'en chercher une qui passe par Lille.
+        self.fiches._trajets.clear()
+        self.fiches.trajet("EJU583N", 46.5, 8.0)
+        self.assertEqual(self.etat("EJU583N", "arrivee"), ("connu", ["Lille", "Bordeaux"]))
+        self.panne = True
+        self.assertEqual(self.etat("XXX1", "arrivee"), ("connu", ["Lille", "Bordeaux"]))
+
+    def test_second_service_en_panne(self):
+        def panne(*_): raise OSError
+        self.fiches.url_trajets, self.fiches._demander_trajet = "http://127.0.0.1:1/", panne
+        self.assertEqual(self.etat("XXX1", "arrivee"), ("inconnu", None))
+        self.assertEqual(self.etat("EJU583N", "arrivee"), ("ecarte", None))
+        self.etat("XXX1", "arrivee")
+        self.assertEqual(self.demandes, ["XXX1", "EJU583N"])
 
     def test_carte(self):
         self.assertEqual([e["code"] for e in self.fiches.trajet("EZS1343", 48.5, 4.6)], ["GVA", "LIL"])
