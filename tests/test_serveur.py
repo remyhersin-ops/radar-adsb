@@ -1,10 +1,11 @@
-import contextlib, gzip, io, json, math, socket, struct, sys, tempfile, threading, time, unittest, urllib.request
+import contextlib, gzip, io, json, math, socket, struct, subprocess, sys, tempfile, threading, time, unittest, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE))
 import carnet
 import configurer
+import recompter
 import serveur
 EXEMPLE = RACINE / "exemple" / "aircraft.json"
 
@@ -165,6 +166,25 @@ class Memoire(unittest.TestCase):
         for k in range(3): suite.observer(T + 7200 + 5 * k)
         suite.ecrire(T + 7300)
         self.assertEqual(suite.avion("4ca80b")["passages"], 2)
+
+    def test_recompter(self):
+        """Les passages en trop laissés par les anciens redémarrages se corrigent d'après le replay."""
+        T, chemin = 1_700_000_000, Path(self.d.name) / "c.db"
+        self.bruts = [self.avion(), self.avion(hex="abcdef")]
+        for k in range(4): self.carnet.observer(T + 10 * k)
+        self.bruts = [self.avion()]
+        for k in range(4): self.carnet.observer(T + 7200 + 10 * k)  # un vrai deuxième passage
+        self.carnet.ecrire(T + 7300)
+        db = carnet.sqlite3.connect(chemin)
+        with db: db.execute("UPDATE avions SET passages = passages + 2")
+        self.assertEqual(sorted(recompter.recompter(db)), [("4ca80b", 4, 2), ("abcdef", 3, 1)])
+        db.close()
+        commande = [sys.executable, str(RACINE / "recompter.py"), str(chemin)]
+        subprocess.run(commande, check=True, capture_output=True)
+        self.assertEqual(self.carnet.avion("4ca80b")["passages"], 4)  # sans --appliquer, rien ne change
+        subprocess.run([*commande, "--appliquer"], check=True, capture_output=True)
+        self.assertEqual((self.carnet.avion("4ca80b")["passages"], self.carnet.avion("abcdef")["passages"]), (2, 1))
+        self.assertEqual(len(list(Path(self.d.name).glob("carnet-avant-*.db"))), 1)
 
     def test_ecriture_impossible(self):
         T, vrai = 1_700_000_000, self.carnet.chemin

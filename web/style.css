@@ -356,3 +356,4 @@ nav { grid-template-columns: repeat(6, auto); }
   #proches svg.fond { height: 44px; }
   #replay { padding: 6px 12px; } .frise { height: 42px; margin-top: 4px; } #r-note { display: none; }
 }
+@media (max-width: 350px) { .badge + em { top: 36px; } }
