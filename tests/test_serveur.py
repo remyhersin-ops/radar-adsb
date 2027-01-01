@@ -683,6 +683,17 @@ class Reseau(unittest.TestCase):
                     ["openssl", "x509", "-noout", "-startdate", "-enddate", "-in", f], capture_output=True, text=True).stdout.splitlines())
                 self.assertLessEqual(fin - debut, 825 * 86400)
 
+    def test_pistes(self):
+        pistes = {t[0]: t for t in json.loads((serveur.RACINE / "web/pistes.json").read_text()) if t[0]}
+        _, _, la, lo, rang, liste = pistes["LFQQ"]
+        self.assertEqual((rang, [p[:2] for p in liste]), (0, [["01", "19"], ["08", "26"]]))
+        # La piste 08/26 tombe sur les seuils connus par ailleurs dans la configuration.
+        seuils = json.loads((serveur.RACINE / "config.exemple.json").read_text())["aeroport"]["pistes"][0]
+        for k, s in zip((2, 4), seuils):
+            self.assertAlmostEqual(la + liste[1][k] / 1e5, s["seuil"][0], 3)
+            self.assertAlmostEqual(lo + liste[1][k + 1] / 1e5, s["seuil"][1], 3)
+        self.assertTrue({"KJFK", "RJTT", "YSSY", "FACT", "SBGR"} <= set(pistes))
+
     def test_http(self):
         s = serveur.creer_serveur("127.0.0.1", 0, [serveur.SourceDemo(EXEMPLE)], {})
         threading.Thread(target=s.serve_forever, daemon=True).start()
@@ -690,6 +701,15 @@ class Reseau(unittest.TestCase):
         base = f"http://127.0.0.1:{s.server_port}"
         self.assertEqual(len(json.load(lire(base + "/api/avions"))["avions"]), 11)
         self.assertEqual(lire(base + "/icone.png").read(4), b"\x89PNG")
+        # Le fond de carte et les pistes, lourds, ne sont renvoyés que s'ils ont changé.
+        for nom in ("fond", "pistes"):
+            r = lire(urllib.request.Request(f"{base}/{nom}.json", headers={"Accept-Encoding": "gzip"}))
+            brut = gzip.decompress(r.read())
+            self.assertEqual(brut, lire(f"{base}/{nom}.json").read())
+            self.assertEqual(brut, (serveur.RACINE / "web" / f"{nom}.json").read_bytes())
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                lire(urllib.request.Request(f"{base}/{nom}.json", headers={"If-None-Match": r.headers["ETag"]}))
+            self.assertEqual(e.exception.code, 304)
         sortie = io.StringIO()
         with contextlib.redirect_stderr(sortie):  # un navigateur qui coupe ne laisse pas de trace
             c = socket.create_connection(("127.0.0.1", s.server_port))

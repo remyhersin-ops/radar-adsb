@@ -20,6 +20,7 @@ La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pa
 ## Ce que montrent les pages
 
 - **Carte** : l'avion choisi laisse la trace de sa dernière heure, avec son profil vertical. Sous 5 000 ft et à moins de 150 km, l'altitude est corrigée avec la pression de l'aéroport ; au-dessus, elle est donnée en niveau de vol.
+- **Monde** : la carte couvre le monde entier, sans service extérieur. En zoomant, les aéroports puis leurs pistes apparaissent, avec leurs numéros. Les avions restent ceux que les sources reçoivent.
 - **Carnet** : les jours de passage de chaque avion, conservés sans limite, et un bilan par mois.
 - **Aéroport** : une approche suivie d'une remontée dans les 4 minutes est une remise de gaz, ou un toucher si l'avion a été vu au sol. La part de chaque piste et ses changements portent sur 30 jours.
 
@@ -45,8 +46,9 @@ La page Station affiche la dernière sauvegarde réussie et permet d'en téléch
 ## Développer
 
 - `python3 -m unittest discover -s tests` lance les tests.
+- `python3 outils/fabriquer_fond.py DOSSIER` refait la carte du monde et la liste des pistes depuis Natural Earth et OurAirports.
 - `bash paquet.sh installer-radar-adsb.sh` refabrique l'installateur à partir des sources.
 
 ## Données
 
-Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : [adsbdb](https://www.adsbdb.com), puis [hexdb](https://hexdb.io) (usage personnel), puis adsb.im, interrogés à la demande et gardés en mémoire seulement. Météo : MET Norway. Silhouettes et cocardes : dessins originaux de ce dépôt, calculés depuis les dimensions des appareils. Fond de carte : Natural Earth. Carte : Leaflet.
+Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : [adsbdb](https://www.adsbdb.com), puis [hexdb](https://hexdb.io) (usage personnel), puis adsb.im, interrogés à la demande et gardés en mémoire seulement. Météo : MET Norway. Silhouettes et cocardes : dessins originaux de ce dépôt, calculés depuis les dimensions des appareils. Fond de carte : Natural Earth. Aéroports et pistes : [OurAirports](https://ourairports.com/data/) (domaine public). Carte : Leaflet.

@@ -2,14 +2,14 @@
 :root {
   color-scheme: light;
   --fond: #eef2f7; --panneau: #fff; --creux: #f1f5fa; --trait: #d3dce7; --texte: #142030; --doux: #52657b;
-  --accent: #0f69ab; --choix: #d9eafa; --mer: #d3e2ef; --terre: #f6f8fa; --cote: #7f9db3; --frontiere: #a3afbd; --cercle: #8ea2b8;
+  --accent: #0f69ab; --choix: #d9eafa; --mer: #d3e2ef; --terre: #f6f8fa; --cote: #7f9db3; --frontiere: #a3afbd; --cercle: #8ea2b8; --piste: #55606e; --herbe: #6d9a5b; --axe: #fff;
   --bloc: #fffffff0; --ok: #0b7a57; --attention: #9a5b00; --panne: #c22c3c;
   --haut: #8f5a00; --bas: #1c62b0; --sol: #5d6b7e; --reseau: #4b53c4; --urgence: #c81e36; --choisi: #006f9c; --l: 36%; --contour: #ffffffd9;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --fond: #0b111c; --panneau: #141e2e; --creux: #0d1624; --trait: #29384b; --texte: #e8effa; --doux: #a9bdd5;
-  --accent: #8ed3ff; --choix: #203b55; --mer: #101b2b; --terre: #17263a; --cote: #6b8fa6; --frontiere: #61738a; --cercle: #55708a;
+  --accent: #8ed3ff; --choix: #203b55; --mer: #101b2b; --terre: #17263a; --cote: #6b8fa6; --frontiere: #61738a; --cercle: #55708a; --piste: #b3c0d0; --herbe: #6f9c62; --axe: #17263a;
   --bloc: #101a2be8; --ok: #75e4c2; --attention: #ffcb78; --panne: #ff8490;
   --haut: #f3c76e; --bas: #a1caff; --sol: #96a4b8; --reseau: #9eabff; --urgence: #ff687d; --choisi: #65d6ff; --l: 66%; --contour: #08101cd9;
 }
@@ -17,7 +17,7 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --fond: #0b111c; --panneau: #141e2e; --creux: #0d1624; --trait: #29384b; --texte: #e8effa; --doux: #a9bdd5;
-    --accent: #8ed3ff; --choix: #203b55; --mer: #101b2b; --terre: #17263a; --cote: #6b8fa6; --frontiere: #61738a; --cercle: #55708a;
+    --accent: #8ed3ff; --choix: #203b55; --mer: #101b2b; --terre: #17263a; --cote: #6b8fa6; --frontiere: #61738a; --cercle: #55708a; --piste: #b3c0d0; --herbe: #6f9c62; --axe: #17263a;
     --bloc: #101a2be8; --ok: #75e4c2; --attention: #ffcb78; --panne: #ff8490;
     --haut: #f3c76e; --bas: #a1caff; --sol: #96a4b8; --reseau: #9eabff; --urgence: #ff687d; --choisi: #65d6ff; --l: 66%; --contour: #08101cd9;
   }
@@ -62,6 +62,7 @@ main { display: grid; gap: 12px; padding: 0 16px max(16px, env(safe-area-inset-b
 #carte { position: absolute; inset: 0; background: var(--mer); z-index: 0; }
 .outils { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: grid; gap: 6px; z-index: 1; }
 .outils button { width: 40px; height: 40px; padding: 0; font-size: 20px; line-height: 1; background: var(--bloc); }
+.outils button svg { display: block; width: 22px; height: 22px; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.4; }
 .outils button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 #couverture { position: absolute; left: 10px; bottom: 10px; z-index: 1; pointer-events: none; background: var(--bloc); border: 1px solid var(--trait); border-radius: 7px; padding: 4px 8px; font-size: 12px; color: var(--doux); }
 
@@ -189,12 +190,20 @@ th[aria-sort="ascending"] button::after { content: " ↑"; } th[aria-sort="desce
 .leaflet-container { font: inherit; }
 .leaflet-container path.terre { fill: var(--terre); fill-opacity: 1; stroke: var(--cote); stroke-width: 1; }
 .leaflet-container path.frontiere { stroke: var(--frontiere); stroke-width: 1; stroke-dasharray: 6 5; }
+.leaflet-container path.lac { fill: var(--mer); fill-opacity: 1; stroke: var(--cote); stroke-width: .7; }
+.leaflet-container path.bande.dure { stroke: var(--piste); } .leaflet-container path.bande.herbe { stroke: var(--herbe); }
+.leaflet-container path.bande-axe { stroke: var(--axe); stroke-width: 1; stroke-dasharray: 9 7; }
 .leaflet-container path.cercle { stroke: var(--cercle); stroke-width: 1; stroke-dasharray: 5 8; fill: none; }
 .leaflet-container path.vecteur { stroke: var(--c); stroke-width: 1.5; }
 .leaflet-container path.centre { fill: var(--accent); fill-opacity: 1; stroke: var(--panneau); stroke-width: 2; }
 .lieu { white-space: nowrap; font-size: 12px; line-height: 12px; color: var(--doux); }
 .lieu::before { content: ""; display: inline-block; width: 4px; height: 4px; margin: 0 4px 3px 0; background: currentColor; }
 .lieu.aeroport { color: var(--accent); }
+.lieu.sous span, .pays span, .seuil span { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%); }
+.lieu.sous::before { content: none; } .lieu.sous span { margin-top: 34px; font-weight: 600; }
+.pays { white-space: nowrap; font-size: 12px; line-height: 12px; font-weight: 600; letter-spacing: .04em; color: var(--doux); }
+.seuil { white-space: nowrap; font: 700 11px/1 ui-monospace, Menlo, Consolas, monospace; color: var(--texte); }
+.loin .graduation { display: none; }
 .graduation { white-space: nowrap; font-size: 11px; color: var(--doux); }
 .avion { color: var(--c); }
 .avion > svg { position: absolute; left: calc(var(--t) / -2); top: calc(var(--t) / -2); width: var(--t); height: var(--t); fill: var(--c); overflow: visible; }

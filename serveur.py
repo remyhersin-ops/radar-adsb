@@ -6,6 +6,7 @@ Bibliothèque standard uniquement : rien à compiler sur ARM64.
 import argparse
 import csv
 import gzip
+import hashlib
 import json
 import math
 import re
@@ -52,6 +53,8 @@ FICHIERS = {
     "/repere.js": ("web/repere.js", "text/javascript; charset=utf-8"),
     "/types.js": ("web/types.js", "text/javascript; charset=utf-8"),
     "/instruments.js": ("web/instruments.js", "text/javascript; charset=utf-8"),
+    "/monde.js": ("web/monde.js", "text/javascript; charset=utf-8"),
+    "/pistes.json": ("web/pistes.json", "application/json; charset=utf-8"),
     "/fond.json": ("web/fond.json", "application/json; charset=utf-8"),
     "/icone.png": ("web/icone.png", "image/png"),
     "/app.webmanifest": ("web/app.webmanifest", "application/manifest+json"),
@@ -616,6 +619,10 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                 for url, (chemin, mime) in FICHIERS.items()}
     if racine:  # certificat public à installer sur le téléphone ; la clé, elle, n'est jamais servie
         contenus["/radar-adsb.cer"] = (racine, "application/x-x509-ca-cert")
+    # Fichiers fixes : compressés une fois pour toutes, et renvoyés au navigateur seulement s'ils ont changé.
+    marques = {url: '"%s"' % hashlib.sha256(corps).hexdigest()[:20] for url, (corps, _) in contenus.items()}
+    contenus = {url: (corps if mime.startswith("image/") else gzip.compress(corps, 6), corps if len(corps) < 200_000 else None, mime)
+                for url, (corps, mime) in contenus.items()}
     copie_en_cours = threading.Lock()
 
     class Requete(BaseHTTPRequestHandler):
@@ -670,9 +677,35 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
             elif chemin == "/api/config":
                 self._json(carte)
             elif chemin in contenus:
-                self._repondre(200, *contenus[chemin])
+                self._fichier(chemin)
             else:
                 self._introuvable()
+
+        def _fichier(self, chemin):
+            compact, corps, mime = contenus[chemin]
+            image = mime.startswith("image/")
+            if self.headers.get("If-None-Match", "").removeprefix("W/") == marques[chemin]:
+                self.send_response(304)
+                self.send_header("ETag", marques[chemin])
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                return
+            gz = not image and "gzip" in self.headers.get("Accept-Encoding", "")
+            if gz or image:
+                corps = compact
+            elif corps is None:  # les gros fichiers ne restent en mémoire que compressés
+                corps = gzip.decompress(compact)
+            self.send_response(200)
+            if gz:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+            self.send_header("ETag", marques[chemin])
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(corps)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(corps)
 
         def _telecharger(self):
             """Une copie du carnet à garder sur son téléphone ou son PC. Une seule à la fois."""

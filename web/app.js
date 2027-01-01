@@ -22,7 +22,7 @@ appliquerTheme(document.documentElement.dataset.theme || "");
 let tri = { cle: "km", sens: 1 }, suivi = false, page = "carte";
 let auto = true;
 /* `maison` : centre configuré, près de l'antenne. `centre` : le point d'où partent les distances, la maison ou moi. */
-let carte, maison = null, centre = null, portee = 100, choisi = null, tous = [], lieux = [], anneaux, cercles = true, cadree = true;
+let carte, maison = null, centre = null, portee = 100, choisi = null, tous = [], anneaux, cercles = true, cadree = true;
 const marqueurs = new Map();
 const lignes = new Map();
 
@@ -189,7 +189,7 @@ function cadrer(km) {
     cadree = true;
   }
   dessinerCercles();
-  placerLieux();
+  Monde.placer();
 }
 function choisirPortee(v) {
   cadrer(v === "tout" ? PORTEES.at(-1) : +v);
@@ -197,17 +197,6 @@ function choisirPortee(v) {
   if (a && !aPortee(a)) { choisi = null; auto = true; }
   afficher();
   actualiser(true);
-}
-/* Les noms de lieux qui se chevauchent sont masqués, les grandes villes passent d'abord. */
-function placerLieux() {
-  const details = carte.getZoom() >= 7.4, pris = [];
-  const items = lieux.map((m) => ({ m, e: m.getElement(), p: carte.latLngToContainerPoint(m.getLatLng()), l: m.getElement().firstElementChild.offsetWidth }));
-  for (const { m, e, p, l } of items) {
-    const r = [p.x, p.y - 7, l + 4, 14];
-    const ok = (m.grande || details) && !pris.some((o) => r[0] < o[0] + o[2] && r[0] + r[2] > o[0] && r[1] < o[1] + o[3] && r[1] + r[3] > o[1]);
-    e.style.visibility = ok ? "" : "hidden";
-    if (ok) pris.push(r);
-  }
 }
 function dessinerCercles() {
   anneaux.clearLayers();
@@ -692,20 +681,6 @@ async function actualiser(unique) {
   if (unique !== true) setTimeout(actualiser, 2000);
 }
 
-async function fond() {
-  const f = await lireJSON("/fond.json");
-  L.polygon(f.terres, { className: "terre", interactive: false, smoothFactor: .6, pane: "tilePane" }).addTo(carte);
-  L.polyline(f.frontieres, { className: "frontiere", interactive: false, pane: "tilePane" }).addTo(carte);
-  carte.attributionControl.addAttribution("Fond Natural Earth");
-  for (const [noms, classe, grande] of [[f.villes, "lieu", true], [f.aeroports, "lieu aeroport"], [f.bourgs, "lieu"]])
-    for (const [n, la, lo] of noms) {
-      const m = texteCarte([la, lo], classe, n).addTo(carte);
-      m.grande = grande;
-      lieux.push(m);
-    }
-  placerLieux();
-}
-
 async function demarrer() {
   let c;
   try { c = await lireJSON("/api/config"); }
@@ -723,25 +698,26 @@ async function demarrer() {
   // Sur grand écran la liste est ouverte, comme dans Flight Control.
   $("trafic").open = innerWidth >= 900;
 
-  carte = L.map("carte", { zoomControl: false, zoomSnap: 0, zoomDelta: .5, minZoom: 5, maxZoom: 13, wheelPxPerZoomLevel: 120 });
+  carte = L.map("carte", { zoomControl: false, zoomSnap: 0, zoomDelta: .5, minZoom: 0, maxZoom: 16, wheelPxPerZoomLevel: 120 });
   carte.attributionControl.setPrefix(false);
   carte.createPane("lieux").style.zIndex = 450;
   carte.getPane("lieux").style.pointerEvents = "none";
   carte.setView(centre || [50, 3], 7);
   anneaux = L.layerGroup().addTo(carte);
+  Monde.demarrer();
   cadrer(portee);
   Repere.demarrer(c.adresse_sure);
   let taille;
-  new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
+  new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); Monde.borner(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
   // Un zoom ou un déplacement à la main change la vue, pas la portée choisie.
   carte.on("zoomstart dragstart", () => { cadree = false; });
-  carte.on("zoomend", placerLieux);
   carte.on("moveend", () => dessinerCarte());
   $("portee").onchange = (e) => choisirPortee(e.target.value);
   $("vecteurs").onchange = $("filtre").onchange = $("couleurs").onchange = $("recherche").oninput = afficher;
   $("plus").onclick = () => carte.zoomIn();
   $("moins").onclick = () => carte.zoomOut();
   $("centrer").onclick = () => centre ? cadrer(portee) : null;
+  $("monde").onclick = Monde.voir;
   $("cercles").onclick = (e) => { cercles = !cercles; e.currentTarget.setAttribute("aria-pressed", cercles); dessinerCercles(); };
   reglerAltitudes();
   $("replier").onclick = () => { const oui = document.querySelector(".cadre").classList.toggle("deplie"); $("replier").setAttribute("aria-expanded", oui); };
@@ -752,7 +728,6 @@ async function demarrer() {
     afficher();
   };
   for (const k of PAGES) $("o-" + k).onclick = () => ouvrir(k);
-  fond().catch(() => {});
   actualiser();
   mouvement();
 }
