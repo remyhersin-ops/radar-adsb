@@ -81,7 +81,7 @@ function garde(a) {
 /* Carte */
 function creerMarqueur(a) {
   const el = document.createElement("div");
-  el.innerHTML = Avions.silhouette(a.classe) + `<span class="etiquette">${Avions.drapeau(a.pays)}<b></b><small></small></span>`;
+  el.innerHTML = Avions.silhouette(a.classe, a.type) + Avions.insigne(a) + `<span class="etiquette">${Avions.drapeau(a.pays)}<b></b><small></small></span>`;
   const m = L.marker([a.lat, a.lon], { icon: L.divIcon({ className: "avion", html: el, iconSize: [0, 0] }), keyboard: true });
   m.el = el;
   m.vecteur = L.polyline([], { className: "vecteur", interactive: false }).addTo(carte);
@@ -90,14 +90,17 @@ function creerMarqueur(a) {
   // La silhouette et l'étiquette sont posées directement dans le marqueur.
   const racine = m.getElement();
   racine.replaceChildren(...el.children);
+  m.taille = Silhouettes.pixels(a.classe, a.type);
+  racine.style.setProperty("--t", m.taille + "px");
   racine.setAttribute("aria-label", nom(a));
   marqueurs.set(a.hex, m);
   return m;
 }
 function dessiner(a) {
   let m = marqueurs.get(a.hex);
-  if (m && m.classe !== a.classe) { retirer(a.hex); m = null; }
-  if (!m) { m = creerMarqueur(a); m.classe = a.classe; }
+  const allure = [a.classe, a.type, a.remarquable].join();
+  if (m && m.allure !== allure) { retirer(a.hex); m = null; }
+  if (!m) { m = creerMarqueur(a); m.allure = allure; }
   m.setLatLng(calme.matches ? [a.lat, a.lon] : avancer(a, Math.min(15, a.position_age_s + (performance.now() - recuA) / 1000)));
   const el = m.getElement(), c = couleur(a);
   for (const k of [...el.classList]) if (k.startsWith("c-")) el.classList.remove(k);
@@ -131,12 +134,12 @@ function placerEtiquettes() {
     if (!m) continue;
     const e = m.getElement().querySelector(".etiquette");
     e.style.visibility = "";
-    items.push({ a, e, p: carte.latLngToContainerPoint(m.getLatLng()) });
+    items.push({ a, e, t: m.taille / 2, p: carte.latLngToContainerPoint(m.getLatLng()) });
   }
   for (const i of items) { i.w = i.e.offsetWidth; i.h = i.e.offsetHeight; }
   const rang = (i) => (i.a.hex === choisi ? 2 : 0) + (urgence(i.a) ? 1 : 0);
   items.sort((x, y) => rang(y) - rang(x) || (x.a.km ?? 1e9) - (y.a.km ?? 1e9));
-  const pris = items.map(({ p }) => [p.x - 9, p.y - 9, 18, 18]);
+  const pris = items.map(({ a, p, t }) => { const r = t * .62; return [p.x - r, p.y - r, 2 * r + (a.remarquable ? 8 : 0), 2 * r + (a.remarquable ? 6 : 0)]; });
   const libre = (r, propre) => !pris.some((o, k) => o !== propre && r[0] < o[0] + o[2] + 3 && r[0] + r[2] > o[0] - 3 && r[1] < o[1] + o[3] + 3 && r[1] + r[3] > o[1] - 3);
   const dedans = (r) => r[0] > 2 && r[1] > 2 && r[0] + r[2] < taille.x - 2 && r[1] + r[3] < taille.y - 2;
   const silhouettes = pris.slice();
@@ -147,7 +150,8 @@ function placerEtiquettes() {
     if (b.width) pris.push([b.left - cadre.left, b.top - cadre.top, b.width, b.height]);
   }
   items.forEach((i, n) => {
-    const places = [[17, -i.h / 2], [-i.w - 17, -i.h / 2], [-i.w / 2, -i.h - 16], [-i.w / 2, 16]];
+    const g = i.t + 3, s = i.a.remarquable ? 9 : 0;
+    const places = [[g + s, -i.h / 2], [-i.w - g, -i.h / 2], [-i.w / 2, -i.h - g], [-i.w / 2, g + s]];
     const rect = ([x, y]) => [i.p.x + x, i.p.y + y, i.w, i.h];
     let place = places.find((q) => dedans(rect(q)) && libre(rect(q), silhouettes[n]));
     // L'avion choisi et les urgences gardent toujours leur étiquette, ramenée dans le cadre si leur avion y est.
@@ -251,7 +255,8 @@ function completerFiche(a) {
 }
 let heroClef, identiteClef;
 function hero(a, plus) {
-  const clef = [a.hex, nom(a), plus.compagnie, plus.modele].join();
+  const insigne = Avions.insigne({ hex: a.hex, remarquable: a.remarquable || plus.remarquable });
+  const clef = [a.hex, nom(a), plus.compagnie, plus.modele, insigne].join();
   if (clef === heroClef) return;
   const meme = heroClef?.startsWith(a.hex);
   heroClef = clef;
@@ -259,10 +264,10 @@ function hero(a, plus) {
   h.className = "hero";
   const ancienne = meme && $("hero").querySelector("img");
   if (ancienne) h.append(...$("hero").querySelectorAll(".flou, img, .credit, .autre"));
-  else h.innerHTML = Avions.silhouette(a.classe);
+  else h.innerHTML = Avions.silhouette(a.classe, a.type);
   const t = ajouter(h, "div", undefined, "texte");
   const n = ajouter(t, "h2");
-  n.innerHTML = Avions.drapeau(a.pays);
+  n.innerHTML = Avions.drapeau(a.pays) + insigne;
   ajouter(n, "span", nom(a));
   ajouter(t, "p", plus.compagnie || plus.proprietaire || Avions.noms[a.classe]);
   ajouter(t, "p", a.modele || plus.modele || a.type || "Modèle inconnu", "modele");
@@ -306,9 +311,9 @@ function identite(a, plus) {
   if (!t) return;
   // Silhouette à l'échelle, à côté d'un bus de 12 m.
   const m = 200 / Math.max(42, t.envergure), H = Math.max(t.longueur * m, 58) + 34, cx = 16 + t.envergure * m / 2, bx = 30 + t.envergure * m;
-  const d = document.createElement("div");
+  const s = Silhouettes.dimensions(a.classe, a.type), d = document.createElement("div");
   d.innerHTML = `<svg class="echelle" viewBox="0 0 360 ${H}" role="img" aria-label="Taille comparée à un bus">
-    <g transform="translate(${cx} ${4 + t.longueur * m / 2}) scale(${t.envergure * m / Avions.largeur(a.classe)} ${t.longueur * m / Avions.hauteur(a.classe)}) translate(0 ${-Avions.milieu(a.classe)})">${Avions.trace(a.classe)}</g>
+    <g transform="translate(${cx} ${4 + t.longueur * m / 2}) scale(${t.envergure * m / s.S} ${t.longueur * m / s.L})"><path d="${Silhouettes.trace(a.classe, a.type)}"/></g>
     <rect class="bus" x="${bx}" y="${H - 30 - 12 * m}" width="${2.55 * m}" height="${12 * m}" rx="1.500"/>
     <text x="${bx + 14}" y="${H - 34}">Bus, 12 m</text>
     <text x="${bx + 14}" y="16">Longueur ${nf(t.longueur, " m", 1)}</text><text x="${bx + 14}" y="34">Envergure ${nf(t.envergure, " m", 1)}</text>
@@ -374,7 +379,7 @@ function bandeau() {
     let li = cartes.get(a.hex);
     if (!li) {
       li = document.createElement("li");
-      li.innerHTML = `<button type="button">${Avions.silhouette(a.classe).replace("<svg", '<svg class="fond"')}<em></em><span class="bas"><b></b><small></small></span></button>`;
+      li.innerHTML = `<button type="button">${Avions.silhouette(a.classe, a.type).replace("<svg", '<svg class="fond"')}<em></em><span class="bas"><b></b><small></small></span></button>`;
       const bouton = li.firstChild;
       bouton.onclick = () => { choisir(a.hex); if (innerWidth < 900) $("fiche").scrollIntoView({ behavior: calme.matches ? "auto" : "smooth" }); };
       Photos.de(a).then((p) => {
@@ -442,7 +447,7 @@ function liste(visibles) {
     let tr = lignes.get(a.hex);
     if (!tr) {
       tr = document.createElement("tr");
-      tr.innerHTML = `<td><button type="button">${Avions.drapeau(a.pays)}<span></span></button></td><td></td><td></td><td></td><td></td>`;
+      tr.innerHTML = `<td><button type="button">${Avions.drapeau(a.pays)}${Avions.insigne(a)}<span></span></button></td><td></td><td></td><td></td><td></td>`;
       tr.onclick = () => choisir(a.hex);
       lignes.set(a.hex, tr);
     }
@@ -661,6 +666,7 @@ async function demarrer() {
   $("portee").value = portee;
   for (const k in Avions.noms) $("types").append(new Option(Avions.noms[k], k));
   $("silhouettes").innerHTML = Object.entries(Avions.noms).map(([k, n]) => `<li>${Avions.silhouette(k)}${n}</li>`).join("");
+  $("insignes").innerHTML = [[Avions.insigne({ hex: "3b7777", remarquable: "militaire" }), "Militaire, avec la cocarde de son pays"], [Avions.insigne({ remarquable: "rare" }), "Avion rare"], ['<i class="insigne cercle"></i>', "Code d’urgence"]].map(([i, n]) => `<li>${i}${n}</li>`).join("");
   // Sur grand écran la liste est ouverte, comme dans Flight Control.
   $("trafic").open = innerWidth >= 900;
 

@@ -24,4 +24,4 @@ La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pa
 
 ## Données
 
-Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : adsb.im. Météo : MET Norway. Fond de carte : Natural Earth. Carte : Leaflet.
+Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : adsb.im. Météo : MET Norway. Silhouettes et cocardes : dessins originaux de ce dépôt, calculés depuis les dimensions des appareils. Fond de carte : Natural Earth. Carte : Leaflet.

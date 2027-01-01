@@ -14,11 +14,11 @@ function cartePhoto(a, titre, detail, badge, coin) {
   const li = document.createElement("li"), b = ajouter(li, "button");
   b.type = "button";
   const classe = Avions.classe(a), pays = Avions.pays(a);
-  b.innerHTML = Avions.silhouette(classe).replace("<svg", '<svg class="fond"');
+  b.innerHTML = Avions.silhouette(classe, a.type).replace("<svg", '<svg class="fond"');
   if (badge) ajouter(b, "span", badge, "badge");
   if (coin) ajouter(b, "em", coin);
   const bas = ajouter(b, "span", undefined, "bas"), n = ajouter(bas, "b");
-  n.innerHTML = Avions.drapeau(pays);
+  n.innerHTML = Avions.drapeau(pays) + Avions.insigne({ hex: a.hex, remarquable: a.militaire && "militaire" });
   ajouter(n, "span", titre);
   ajouter(bas, "small", detail);
   b.onclick = () => detail_(a.hex);
@@ -42,7 +42,7 @@ const Replay = (() => {
   function charger(h) {
     if (heures.has(h)) return heures.get(h).attente;
     const e = { images: [] };
-    e.attente = lireJSON("/api/replay/" + h).then((d) => { e.images = d.images; e.pret = true; }).catch(() => heures.delete(h));
+    e.attente = lireJSON("/api/replay/" + h).then((d) => { e.images = d.images; e.genres = d.remarquables || {}; e.pret = true; }).catch(() => heures.delete(h));
     heures.set(h, e);
     while (heures.size > 5) heures.delete(heures.keys().next().value);
     return e.attente;
@@ -58,12 +58,13 @@ const Replay = (() => {
     // Sillage : les dix dernières minutes de chaque avion.
     const pistes = new Map();
     for (let k = i; k >= 0 && t0 - l[k][0] <= 600; k--) for (const x of l[k][1]) { if (!pistes.has(x[0])) pistes.set(x[0], []); pistes.get(x[0]).push([x[3], x[4]]); }
+    const genres = heures.get(debutHeure(t0))?.genres || {};
     return a0.map((x) => {
       const y = apres.get(x[0]) || x, m = (n) => x[n] + (y[n] - x[n]) * f, sol = x[5] === "sol";
       const a = { hex: x[0], source: "locale", indicatif: x[1] || null, immat: null, type: x[2] || null, modele: null, au_sol: sol,
         altitude_ft: sol || x[5] === null ? null : Math.round(typeof y[5] === "number" ? m(5) : x[5]), vitesse_kt: x[7],
         cap: x[6] === null || y[6] === null ? x[6] : (x[6] + (((y[6] - x[6] + 540) % 360) - 180) * f + 360) % 360, vario_ft_min: x[8],
-        squawk: null, distance_nm: null, tech: {}, vu_s: 0, lat: m(3), lon: m(4), position_age_s: 0, position_recente: true };
+        squawk: null, remarquable: genres[x[0]] || null, distance_nm: null, tech: {}, vu_s: 0, lat: m(3), lon: m(4), position_age_s: 0, position_recente: true };
       return { ...a, classe: Avions.classe(a), pays: Avions.pays(a), km: carte.distance(centre || carte.getCenter(), [a.lat, a.lon]) / 1000, sillage: pistes.get(a.hex) || [] };
     }).sort((a, b) => a.km - b.km);
   }
@@ -180,7 +181,7 @@ const PageCarnet = (() => {
         const li = document.createElement("li"), b = ajouter(li, "button");
         b.type = "button";
         const im = ajouter(b, "span", undefined, "icone");
-        im.innerHTML = vue === "pays" ? Avions.drapeau(Avions.pays(x[0])) || "?" : vue === "type" ? Avions.silhouette(Avions.classe(x[0])) : "";
+        im.innerHTML = vue === "pays" ? Avions.drapeau(Avions.pays(x[0])) || "?" : vue === "type" ? Avions.silhouette(Avions.classe(x[0]), x[0].type) : "";
         if (vue === "compagnie") im.textContent = n.split(/\s+/).map((m) => m[0]).join("").slice(0, 2).toUpperCase();
         const t = ajouter(b, "span");
         ajouter(t, "b", n);
@@ -232,7 +233,7 @@ async function detail_(hex) {
   const c = f.carnet || PageCarnet.trouver(hex) || {}, a = { ...f, ...Object.fromEntries(Object.entries(c).filter(([, v]) => v !== null)), hex };
   d.innerHTML = '<div class="hero"></div><div class="corps"><dl class="mesures"></dl><div class="actions"></div></div><button type="button" class="fermer" aria-label="Fermer">✕</button>';
   const h = d.firstChild, t = ajouter(h, "div", undefined, "texte"), n = ajouter(t, "h2");
-  h.insertAdjacentHTML("afterbegin", Avions.silhouette(Avions.classe(a)));
+  h.insertAdjacentHTML("afterbegin", Avions.silhouette(Avions.classe(a), a.type));
   n.innerHTML = Avions.drapeau(Avions.pays(a));
   ajouter(n, "span", a.immat || hex.toUpperCase());
   ajouter(t, "p", a.compagnie || f.proprietaire || "Compagnie inconnue");
@@ -382,7 +383,7 @@ function afficherJournal() {
       b.type = "button";
       ajouter(b, "time", heureDe(e.debut));
       const c = ajouter(b, "span"), t = ajouter(c, "b");
-      t.innerHTML = Avions.drapeau(Avions.pays(e));
+      t.innerHTML = Avions.drapeau(Avions.pays(e)) + Avions.insigne({ hex: e.hex, remarquable: e.genre === "militaire" && "militaire" });
       ajouter(t, "span", e.indicatif || e.immat || e.hex.toUpperCase());
       ajouter(c, "small", [e.modele || e.type, e.exploitant, urgent(e) ? URGENCES[e.genre] : CATEGORIES[e.categorie]].filter(Boolean).join(" · ") || "Appareil inconnu");
       ajouter(c, "small", [e.km_min === null ? "" : `au plus près ${nf(e.km_min, " km")}`, e.altitude === null ? "" : nf(e.altitude, " ft"), e.fin - e.debut >= 60 ? `suivi ${Math.round((e.fin - e.debut) / 60)} min` : "", e.source === "locale" ? "" : `via ${e.source}`].filter(Boolean).join(" · "));

@@ -38,6 +38,8 @@ PLUS_FRAIS_S = 10
 FICHIERS = {
     "/": ("web/index.html", "text/html; charset=utf-8"),
     "/app.js": ("web/app.js", "text/javascript; charset=utf-8"),
+    "/silhouettes.js": ("web/silhouettes.js", "text/javascript; charset=utf-8"),
+    "/cocardes.js": ("web/cocardes.js", "text/javascript; charset=utf-8"),
     "/avions.js": ("web/avions.js", "text/javascript; charset=utf-8"),
     "/photos.js": ("web/photos.js", "text/javascript; charset=utf-8"),
     "/pages.js": ("web/pages.js", "text/javascript; charset=utf-8"),
@@ -298,7 +300,7 @@ def eloignement_km(avion, centre):
     return 12742 * math.asin(min(1, math.sqrt(h)))
 
 
-def alleger(trafic, centre, rayon, choisi):
+def alleger(trafic, centre, rayon, choisi, fiches=None):
     """N'envoie que ce que l'écran montre : l'antenne locale, et les autres sources dans la portée choisie.
 
     Les mesures techniques d'un avion du flux agrégé ne partent que s'il est sélectionné.
@@ -311,6 +313,7 @@ def alleger(trafic, centre, rayon, choisi):
             if rayon is not None and (km is None or km > rayon):
                 continue
             a["tech"] = {}
+        a["remarquable"] = fiches.genre(a["hex"]) if fiches else None
         gardes.append(a)
     compte = {s["nom"]: 0 for s in trafic["sources"]}
     for a in tous:
@@ -339,6 +342,7 @@ class Fiches:
                 c["n"] = re.sub(r"\b(Uk|Us|Usa)\b", lambda m: m[0].upper(), c["n"])
         self.rares = self._lire_rares(Path(dossier) / "rares.csv")
         self._trajets = {}
+        self._genres = {}
 
     @staticmethod
     def _lire_rares(chemin):
@@ -358,10 +362,17 @@ class Fiches:
         """("militaire" ou "rare", catégorie), ou None pour un avion ordinaire."""
         militaire, categorie = self.rares.get(code, (False, None))
         f = self.chercher(code)
-        # « Miscode » : codes hex mal programmés, que la base marque à tort comme militaires.
-        if militaire or (f.get("militaire") and not (f["proprietaire"] or "").startswith("Miscode")):
+        if militaire or f.get("militaire"):
             return "militaire", categorie
         return ("rare", categorie) if categorie else None
+
+    def genre(self, code):
+        """"militaire", "rare" ou None, gardé en mémoire : demandé à chaque relevé pour tous les avions affichés."""
+        if code not in self._genres:
+            if len(self._genres) >= 20000:
+                self._genres.clear()
+            self._genres[code] = (self.remarquable(code) or (None,))[0]
+        return self._genres[code]
 
     def chercher(self, code):
         code = code.upper().encode()
@@ -387,7 +398,8 @@ class Fiches:
         if ligne[:6] != code:
             return {}
         c = (ligne.decode("utf-8", "replace").rstrip("\r\n").split(";") + [""] * 7)[:7]
-        return {"immat": c[1] or None, "type": c[2] or None, "militaire": c[3][:1] == "1",
+        # « Miscode » : codes hex mal programmés, que la base marque à tort comme militaires.
+        return {"immat": c[1] or None, "type": c[2] or None, "militaire": c[3][:1] == "1" and not c[6].startswith("Miscode"),
                 "modele": c[4] or None, "annee": c[5] or None, "proprietaire": c[6] or None}
 
     def trajet(self, indicatif, lat, lon):
@@ -475,7 +487,7 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
                     rayon = float(demande["rayon"][0])
                 except (KeyError, ValueError):
                     rayon = None
-                self._json(alleger(fusionner(sources), carte.get("centre"), rayon, demande.get("choisi", [""])[0]))
+                self._json(alleger(fusionner(sources), carte.get("centre"), rayon, demande.get("choisi", [""])[0], fiches))
             elif chemin == "/api/station":
                 self._json(etat_station(sources))
             elif chemin.startswith(("/api/fiche/", "/api/trajet/")):
@@ -489,7 +501,8 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
                     self._json({"trajet": fiches.trajet(avion["indicatif"], avion["lat"], avion["lon"])})
                 elif avion and fiches:
                     # Le trajet vient d'un service extérieur parfois lent : la fiche ne l'attend pas.
-                    self._json({**fiches.identite(avion), "trajet": fiches.trajet_connu(avion["indicatif"]), "carnet": note})
+                    self._json({**fiches.identite(avion), "trajet": fiches.trajet_connu(avion["indicatif"]), "carnet": note,
+                                "remarquable": fiches.genre(code)})
                 else:
                     self._introuvable()
             elif carnet and chemin == "/api/carnet":
