@@ -1,0 +1,25 @@
+[Unit]
+Description=Radar ADS-B, sauvegarde du carnet
+Wants=network-online.target
+After=network-online.target
+# Quatre essais au plus par nuit, espacés d'une demi-heure.
+StartLimitIntervalSec=6h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/radar-adsb/sauvegarde.py executer
+Restart=on-failure
+RestartSec=30min
+TimeoutStartSec=30min
+User=radar-adsb
+Environment=TZ=Europe/Paris
+# Le mot de passe du partage reste à root : systemd ne le prête qu'à cette tâche.
+LoadCredential=acces:/etc/radar-adsb/sauvegarde.acces
+StateDirectory=radar-adsb
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+Nice=10
+MemoryMax=150M
