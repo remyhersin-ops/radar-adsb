@@ -308,6 +308,7 @@ nav { grid-template-columns: repeat(6, auto); }
 #detail .corps { padding: 4px 14px 16px; }
 #detail .hero p { font-size: 15px; font-weight: 550; } #detail .hero .modele { font-weight: 400; font-size: 14px; }
 #detail .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#detail .principal { background: var(--choix); border-color: var(--accent); font-size: 15px; font-weight: 600; } .vol .actions { margin-top: 10px; }
 .fermer { position: absolute; z-index: 3; top: 10px; right: 10px; width: 40px; height: 40px; border-radius: 50%; border: 0; background: #04101fc7; color: #fff; }
 #detail .credit { right: auto; left: 10px; max-width: 70%; }
 
