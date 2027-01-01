@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "== 1/4 Paquets nécessaires"
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends python3 git ca-certificates curl tzdata \
+apt-get install -y -qq --no-install-recommends python3 git ca-certificates curl tzdata smbclient \
   gcc make libc6-dev pkg-config libzstd-dev zlib1g-dev libncurses-dev >/dev/null
 
 echo "== 2/4 Configuration"
@@ -57,13 +57,15 @@ fi
 echo "== 4/4 Application et démarrage automatique"
 id radar-adsb >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin radar-adsb
 rm -rf "$DEST/web"
-cp -r serveur.py carnet.py recompter.py web "$DEST/"
+cp -r serveur.py carnet.py recompter.py sauvegarde.py web "$DEST/"
 chmod -R u=rwX,go=rX "$DEST"
-chmod 755 "$DEST/readsb"
-install -m 644 radar-adsb.service radar-readsb.service /etc/systemd/system/
+chmod 755 "$DEST/readsb" "$DEST/sauvegarde.py"
+ln -sf "$DEST/sauvegarde.py" /usr/local/bin/radar-sauvegarde
+install -m 644 radar-adsb.service radar-readsb.service radar-sauvegarde.service radar-sauvegarde.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable -q radar-readsb radar-adsb
 systemctl restart radar-readsb radar-adsb
+systemctl try-restart radar-sauvegarde.timer
 
 PORT=$(python3 configurer.py port "$CONFIG")
 echo "Vérification des sources (jusqu'à une minute)..."
@@ -89,3 +91,4 @@ if any(s["etat"] != "connectee" for s in sources):
 PY
 echo
 echo "Terminé. Ouvre sur ton téléphone ou ton PC : http://$(hostname -I | cut -d' ' -f1):$PORT"
+[ -f /etc/radar-adsb/sauvegarde.acces ] || echo "Pour sauvegarder le carnet chaque nuit : sudo radar-sauvegarde configurer"

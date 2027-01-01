@@ -17,6 +17,17 @@ Au premier lancement, trois questions : l'adresse de `aircraft.json` sur le réc
 Les réponses restent sur la machine, dans `/etc/radar-adsb/config.json`, et sont conservées lors des mises à jour.
 La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pas sur Internet.
 
+## Sauvegarder
+
+`sudo radar-sauvegarde configurer` demande un partage réseau SMB (le disque d'une Freebox par exemple) et y dépose une copie du carnet chaque nuit.
+Chaque copie est relue et comparée avant d'être validée. Les 30 dernières sont gardées, plus une par mois pendant un an.
+Le mot de passe reste sur la machine, dans un fichier lisible par root seul. Le replay (7 jours) n'est pas sauvegardé.
+
+- `sudo radar-sauvegarde maintenant` sauvegarde tout de suite, `sudo radar-sauvegarde etat` montre les copies.
+- `sudo radar-sauvegarde restaurer` remet une copie en place, et garde l'ancien carnet à côté.
+
+La page Station affiche la dernière sauvegarde réussie et permet d'en télécharger une copie.
+
 ## Développer
 
 - `python3 -m unittest discover -s tests` lance les tests.

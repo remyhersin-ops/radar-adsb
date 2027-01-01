@@ -6,6 +6,7 @@ sys.path.insert(0, str(RACINE))
 import carnet
 import configurer
 import recompter
+import sauvegarde
 import serveur
 EXEMPLE = RACINE / "exemple" / "aircraft.json"
 
@@ -221,6 +222,80 @@ class Memoire(unittest.TestCase):
         for k in range(8, 12): suite.observer(T + 5 * k)
         suite.ecrire(T + 60)
         self.assertEqual(len(suite.journal()["evenements"]), 3)
+
+    def remplir(self, T=1_700_000_000, **k):
+        self.bruts = [self.avion(**k)]
+        for i in range(4): self.carnet.observer(T + 10 * i)
+        self.carnet.ecrire(T + 60)
+
+    def test_sauvegarde_et_restauration(self):
+        self.remplir()
+        base, copie = Path(self.carnet.chemin), Path(self.d.name) / "copie.db.gz"
+        db = carnet.sqlite3.connect(base)  # l'application garde la base ouverte
+        db.execute("SELECT * FROM avions").fetchone()
+        self.assertEqual(sauvegarde.copier(base, copie), 1)
+        db.close()
+        avant, records = self.carnet.avions(), self.carnet.tableau()
+        self.remplir(1_700_100_000, hex="abcdef", alt_baro=40000)
+        sauvegarde.remettre(copie, base)
+        suite = self.ouvrir()
+        self.assertEqual((suite.avions(), suite.tableau()), (avant, records))
+        self.assertEqual(len(json.loads(suite.heure_replay(1_700_100_000 // 3600 * 3600))["images"]), 4)  # replay conservé
+        ancien, = Path(self.d.name).glob("carnet-avant-restauration-*.db")
+        self.assertEqual(sauvegarde.verifier(ancien)[0], 2)
+        suite.ecrire(1_700_200_000)  # et la base remise accepte les écritures
+
+    def test_restauration_refuse_une_copie_abimee(self):
+        self.remplir()
+        base, copie = Path(self.carnet.chemin), Path(self.d.name) / "copie.db.gz"
+        sauvegarde.copier(base, copie)
+        for contenu in (copie.read_bytes()[:-400], b"pas une base", b""):
+            copie.write_bytes(contenu)
+            with self.assertRaises(ValueError): sauvegarde.remettre(copie, base)
+            self.assertEqual(len(self.carnet.avions()["avions"]), 1)
+        sauvegarde.copier(base, copie)
+        base.write_bytes(b"carnet detruit")  # la base actuelle est illisible : on restaure quand même
+        sauvegarde.remettre(copie, base)
+        self.assertEqual(len(self.ouvrir().avions()["avions"]), 1)
+
+    def test_etat_de_la_sauvegarde(self):
+        self.remplir()
+        class Disque:
+            fichiers, panne = {}, None
+            def preparer(s):
+                if s.panne: raise OSError(s.panne)
+            def envoyer(s, f): s.fichiers[f.name] = f.stat().st_size
+            def lister(s): return dict(s.fichiers)
+            def effacer(s, n): del s.fichiers[n]
+        disque = Disque()
+        disque.fichiers = {f"carnet-2020-01-{j:02}-043000.db.gz": 1 for j in range(1, 32)}
+        self.assertIsNone(sauvegarde.lire_etat(self.d.name))
+        bon = sauvegarde.sauvegarder(self.carnet.chemin, disque, self.d.name)
+        self.assertEqual((bon["avions"], bon["copies"], bon["erreur"]), (1, 31, None))
+        self.assertNotIn("carnet-2020-01-02-043000.db.gz", disque.fichiers)
+        disque.panne = "le disque est plein"
+        with self.assertRaises(OSError): sauvegarde.sauvegarder(self.carnet.chemin, disque, self.d.name)
+        etat = serveur.etat_station([], self.carnet)["sauvegarde"]
+        self.assertEqual((etat["reussie"], etat["erreur"]), (bon["reussie"], "le disque est plein"))
+
+    def test_copies_gardees(self):
+        noms = [f"carnet-{a}-{m:02}-{j:02}-043000.db.gz" for a in (2025, 2026) for m in range(1, 13) for j in range(1, 29)]
+        garde = sorted(sauvegarde.a_garder(noms + ["photo.jpg"]))
+        self.assertEqual(garde[-30:], noms[-30:])
+        self.assertEqual(garde[0], "carnet-2026-01-01-043000.db.gz")
+        self.assertEqual(len(garde), 30 + 11)  # décembre est déjà dans les 30 dernières
+
+    def test_telecharger(self):
+        self.remplir()
+        s = serveur.creer_serveur("127.0.0.1", 0, [serveur.SourceDemo(EXEMPLE)], {}, None, self.carnet)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        r = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{s.server_port}/api/sauvegarde")
+        nom = r.headers["Content-Disposition"].split('"')[1]
+        self.assertRegex(nom, sauvegarde.FICHIER)
+        (Path(self.d.name) / nom).write_bytes(r.read())
+        s.shutdown(); s.server_close()
+        sauvegarde.remettre(Path(self.d.name) / nom, self.carnet.chemin)
+        self.assertEqual(len(self.ouvrir().avions()["avions"]), 1)
 
     def test_atterrissage_et_survol(self):
         T, seuil, c = 1_700_000_000, (50.5685, 3.12223), math.radians(257.3)
