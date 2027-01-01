@@ -13,6 +13,7 @@
     "intervalle_s": 3
   },
   "dossier_bases": "/opt/radar-adsb",
+  "vols_url": "https://api.adsbdb.com/v0/callsign",
   "trajets_url": "https://adsb.im/api/0/routeset",
   "dossier_donnees": "/var/lib/radar-adsb",
   "replay_jours": 7,
