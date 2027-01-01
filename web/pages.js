@@ -225,31 +225,61 @@ const PageCarnet = (() => {
   };
 })();
 
-/* Fiche d'un avion du carnet, dans une fenêtre */
-async function detail_(hex) {
+/* Ce que l'on sait du trajet d'un mouvement. Rien n'est deviné : sans réponse sûre, on le dit. */
+const PROVENANCE = { arrivee: ["Provenance", "de"], depart: ["Destination", "vers"] };
+const SANS_TRAJET = {
+  attente: "Recherche du trajet en cours.",
+  indisponible: "Le service de trajets ne répond pas, nouvel essai automatique.",
+  sans_indicatif: "L’avion n’a pas donné son indicatif de vol : trajet introuvable.",
+  inconnu: "Aucun trajet publié pour cet indicatif.",
+  ecarte: "Le trajet publié pour cet indicatif ne passe pas par cet aéroport dans ce sens : il n’est pas affiché.",
+};
+function ligneTrajet(x) {
+  const [nom, mot] = PROVENANCE[x.sens];
+  if (x.trajet === "connu") return [`${/^[AEIOUYÉÈÎ]/i.test(x.ville || x.code) && mot === "de" ? "d’" : mot + " "}${x.ville || x.code}`, "ville"];
+  return [x.trajet === "attente" ? "Recherche du trajet…" : `${nom} inconnue`, "sansville"];
+}
+
+/* Fiche d'un avion du carnet, ou d'un vol de Lesquin, dans une fenêtre */
+async function detail_(hex, vol) {
   const d = $("detail");
   let f;
-  try { f = await lireJSON("/api/fiche/" + encodeURIComponent(hex)); } catch { return; }
-  const c = f.carnet || PageCarnet.trouver(hex) || {}, a = { ...f, ...Object.fromEntries(Object.entries(c).filter(([, v]) => v !== null)), hex };
-  d.innerHTML = '<div class="hero"></div><div class="corps"><dl class="mesures"></dl><div class="actions"></div></div><button type="button" class="fermer" aria-label="Fermer">✕</button>';
+  try { f = await lireJSON("/api/fiche/" + encodeURIComponent(hex)); } catch { if (!vol) return; f = {}; }
+  const c = f.carnet || PageCarnet.trouver(hex) || {}, connus = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null)), a = { ...f, ...connus(c), ...connus(vol || {}), hex };
+  d.innerHTML = '<div class="hero"></div><div class="corps"><dl class="mesures"></dl><div class="actions"></div></div><button type="button" class="fermer" aria-label="Fermer" autofocus>✕</button>';
   const h = d.firstChild, t = ajouter(h, "div", undefined, "texte"), n = ajouter(t, "h2");
   h.insertAdjacentHTML("afterbegin", Avions.silhouette(Avions.classe(a), a.type));
   n.innerHTML = Avions.drapeau(Avions.pays(a));
-  ajouter(n, "span", a.immat || hex.toUpperCase());
-  ajouter(t, "p", a.compagnie || f.proprietaire || "Compagnie inconnue");
+  ajouter(n, "span", vol?.indicatif || a.immat || hex.toUpperCase());
+  ajouter(t, "p", (vol && !vol.indicatif ? "" : a.compagnie) || f.proprietaire || "Compagnie inconnue");
   ajouter(t, "p", a.modele || a.type || "Modèle inconnu", "modele");
+  if (vol) ficheVol(d.querySelector(".corps"), vol);
   const v = [];
+  if (vol) v.push(["Immatriculation", a.immat || "–"], ["Pays", Avions.pays(a)?.nom || "–"]);
   if (c.premiere) v.push(["Première capture", quand(c.premiere)], ["Dernier passage", quand(c.derniere)], ["Passages", nf(c.passages)], ["Passé au plus près", nf(c.km_min, " km", 1)], ["Altitude max", nf(c.alt_max, " ft")]);
-  if (c.indicatif) v.push(["Dernier vol", c.indicatif]);
+  if (c.indicatif && !vol) v.push(["Dernier vol", c.indicatif]);
   if (f.annee) v.push(["Construit en", f.annee]);
   v.push(["Type OACI", a.type || "–"], ["Hex", hex.toUpperCase()]);
-  mesures(d.querySelector("dl"), v);
-  for (const [nomSite, u] of [["ADS-B Exchange", `https://globe.adsbexchange.com/?icao=${encodeURIComponent(hex)}`]].concat(a.immat ? [["Planespotters", `https://www.planespotters.net/search?q=${encodeURIComponent(a.immat)}`]] : []))
+  mesures(d.querySelector(".corps > dl"), v);
+  for (const [nomSite, u] of [["ADS-B Exchange", `https://globe.adsbexchange.com/?icao=${encodeURIComponent(hex)}`]].concat(a.immat ? [["Planespotters", `https://www.planespotters.net/search?q=${encodeURIComponent(a.immat)}`]].concat(vol ? [["Flightradar24", `https://www.flightradar24.com/data/aircraft/${encodeURIComponent(a.immat.toLowerCase())}`]] : []) : []))
     Object.assign(ajouter(d.querySelector(".actions"), "a", nomSite), { href: u, target: "_blank", rel: "noreferrer" });
   d.querySelector(".fermer").onclick = () => d.close();
   d.onclick = (e) => { if (e.target === d) d.close(); };
   if (!d.open) d.showModal();
   poserPhoto(h, a, () => h.isConnected);
+}
+
+function ficheVol(corps, x) {
+  const z = document.createElement("section"), arrivee = x.sens === "arrivee";
+  z.className = "vol";
+  if (x.trajet === "connu") {
+    const tr = ajouter(z, "div", undefined, "trajet"), bout = (code, ville) => { const e = ajouter(tr, "div"); ajouter(e, "strong", code || "?"); ajouter(e, "span", ville || ""); };
+    const ici = [x.ici, $("a-nom").textContent.replace(/ \(.*/, "")], la = [x.code, x.ville];
+    bout(...(arrivee ? la : ici)); ajouter(tr, "i"); bout(...(arrivee ? ici : la));
+  } else ajouter(z, "p", SANS_TRAJET[x.trajet], "sansville");
+  mesures(ajouter(z, "dl", undefined, "mesures"), [[arrivee ? "Atterrissage" : "Décollage", quand(x.t)], ["Piste", x.piste], ["Indicatif", x.indicatif || "Non reçu"]]);
+  ajouter(z, "h3", "L’appareil");
+  corps.prepend(z);
 }
 
 /* Records et activité, en tête de la page Station */
@@ -335,7 +365,7 @@ async function pageAeroport() {
     ["Pression", nf(m.qnh, " hPa")], ["Nuages les plus bas", m.nuages.length ? nf(Math.min(...m.nuages.map((x) => x[1])), " ft") : "–"],
   ] : [["Météo", "Indisponible"]]);
   $("a-metar").textContent = m ? `${m.brut}. Source : MET Norway.` : "";
-  for (const [sens, compteur, mot] of [["arrivee", "a-nba", "de"], ["depart", "a-nbd", "vers"]]) {
+  for (const [sens, compteur] of [["arrivee", "a-nba"], ["depart", "a-nbd"]]) {
     const l = d.mouvements.filter((x) => x.sens === sens), z = $("a-" + sens);
     $(compteur).textContent = `${l.length} en 24 h`;
     z.replaceChildren(...l.map((x) => {
@@ -345,9 +375,10 @@ async function pageAeroport() {
       const c = ajouter(b, "span"), t = ajouter(c, "b");
       t.innerHTML = Avions.drapeau(Avions.pays(x));
       ajouter(t, "span", x.indicatif || x.immat || x.hex.toUpperCase());
-      ajouter(c, "small", [x.ville && `${mot} ${x.ville}`, x.compagnie, x.type].filter(Boolean).join(" · "));
+      ajouter(c, "small", ...ligneTrajet(x));
+      ajouter(c, "small", [x.compagnie, x.type].filter(Boolean).join(" · "));
       ajouter(b, "em", x.piste).title = "Piste " + x.piste;
-      b.onclick = () => detail_(x.hex);
+      b.onclick = () => detail_(x.hex, x);
       return li;
     }));
     if (!l.length) vide(z, "Aucun mouvement capté sur 24 h.");

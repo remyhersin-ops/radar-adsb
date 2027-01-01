@@ -16,10 +16,11 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 import certificat
 import sauvegarde
@@ -61,6 +62,13 @@ FICHIERS = {
 # Mesures techniques recopiées telles quelles quand l'avion les émet.
 TECHNIQUE = ("ias", "tas", "mach", "roll", "true_heading", "wd", "ws", "oat", "nav_altitude_mcp",
              "nav_heading", "nav_qnh", "alt_geom", "geom_rate", "rssi", "messages", "nac_p")
+
+# Noms donnés en anglais par les services de trajets.
+VILLES = {"Geneva": "Genève", "London": "Londres", "Barcelona": "Barcelone", "Seville": "Séville", "Lisbon": "Lisbonne",
+          "Venice": "Venise", "Brussels": "Bruxelles", "Copenhagen": "Copenhague", "Vienna": "Vienne", "Warsaw": "Varsovie",
+          "Athens": "Athènes", "Algiers": "Alger", "Marrakesh": "Marrakech", "Edinburgh": "Édimbourg", "Krakow": "Cracovie",
+          "Kraków": "Cracovie", "Bucharest": "Bucarest", "Lille/Lesquin": "Lille", "Tangier": "Tanger", "Valencia": "Valence",
+          "Palma De Mallorca": "Palma", "Palma de Mallorca": "Palma"}
 
 HEX_VALIDE = re.compile(r"^~?[0-9a-f]{6}$")
 
@@ -305,6 +313,16 @@ def eloignement_km(avion, centre):
     return 12742 * math.asin(min(1, math.sqrt(h)))
 
 
+def sur_la_route(route, lat, lon):
+    """Faux si l'avion est loin de toutes les étapes : le trajet connu n'est pas celui de ce vol."""
+    def km(a, b):
+        return eloignement_km({"distance_nm": None, "position_recente": True, "lat": b[0], "lon": b[1]}, a)
+    points = [(a["lat"], a["lon"]) for a in route]
+    if any(None in p for p in points):
+        return True
+    return any(km(a, (lat, lon)) + km((lat, lon), b) <= 1.15 * km(a, b) + 100 for a, b in zip(points, points[1:]))
+
+
 def alleger(trafic, centre, rayon, choisi, fiches=None):
     """N'envoie que ce que l'écran montre : l'antenne locale, et les autres sources dans la portée choisie.
 
@@ -334,9 +352,9 @@ class Fiches:
     La base (650 000 avions, triée par code hex) reste sur le disque : on y cherche par dichotomie.
     """
 
-    def __init__(self, dossier, url_trajets=None):
+    def __init__(self, dossier, url_trajets=None, url_vols=None):
         self.base = Path(dossier) / "aircraft.csv"
-        self.url_trajets = url_trajets
+        self.url_trajets, self.url_vols = url_trajets, url_vols
         try:
             octets = (Path(dossier) / "operators.js").read_bytes()
             self.compagnies = json.loads(gzip.decompress(octets) if octets[:2] == b"\x1f\x8b" else octets)
@@ -407,29 +425,88 @@ class Fiches:
         return {"immat": c[1] or None, "type": c[2] or None, "militaire": c[3][:1] == "1" and not c[6].startswith("Miscode"),
                 "modele": c[4] or None, "annee": c[5] or None, "proprietaire": c[6] or None}
 
-    def trajet(self, indicatif, lat, lon):
-        if not self.url_trajets or not indicatif or lat is None:
-            return None
-        connu = self._trajets.get(indicatif)
-        if connu and connu[0] > time.monotonic():
-            return connu[1]
-        trajet, duree = None, 6 * 3600
+    @staticmethod
+    def _escale(code, icao, ville, lat, lon):
+        icao, ville = texte(icao), texte(ville)
+        return {"code": texte(code) or icao, "icao": icao, "ville": VILLES.get(ville, ville), "lat": nombre(lat), "lon": nombre(lon)}
+
+    def _demander_vol(self, indicatif):
+        """Étapes d'après adsbdb.com, qui ne reçoit que l'indicatif. None s'il ne le connaît pas."""
+        requete = urllib.request.Request(f"{self.url_vols.rstrip('/')}/{quote(indicatif, safe='')}", headers={"User-Agent": "radar-adsb"})
         try:
-            corps = json.dumps({"planes": [{"callsign": indicatif, "lat": lat, "lng": lon}]}).encode()
-            requete = urllib.request.Request(self.url_trajets, corps, {
-                "Content-Type": "application/json; charset=utf-8", "User-Agent": "radar-adsb"})
             with urllib.request.urlopen(requete, timeout=DELAI_RESEAU_S) as r:
-                reponse = json.loads(r.read(200_000))
-            aeroports = [{"code": texte(a.get("iata")) or texte(a.get("icao")), "ville": texte(a.get("location"))}
-                         for a in reponse[0].get("_airports") or []]
-            if len(aeroports) >= 2 and reponse[0].get("plausible") is not False:
-                trajet = aeroports
-        except Exception:  # service extérieur facultatif : la fiche s'affiche sans lui
-            duree = 300
+                vol = json.loads(r.read(200_000))["response"]["flightroute"]
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+        return [self._escale(a.get("iata_code"), a.get("icao_code"), a.get("municipality"), a.get("latitude"), a.get("longitude"))
+                for a in (vol.get("origin"), vol.get("midpoint"), vol.get("destination")) if a]
+
+    def _demander_trajet(self, indicatif, lat, lon):
+        """Étapes d'après adsb.im, qui demande aussi la position."""
+        corps = json.dumps({"planes": [{"callsign": indicatif, "lat": lat, "lng": lon}]}).encode()
+        requete = urllib.request.Request(self.url_trajets, corps, {
+            "Content-Type": "application/json; charset=utf-8", "User-Agent": "radar-adsb"})
+        with urllib.request.urlopen(requete, timeout=DELAI_RESEAU_S) as r:
+            reponse = json.loads(r.read(200_000))
+        if not reponse or reponse[0].get("plausible") is False:
+            return None
+        return [self._escale(a.get("iata"), a.get("icao"), a.get("location"), a.get("lat"), a.get("lon"))
+                for a in reponse[0].get("_airports") or []]
+
+    def chercher_route(self, indicatif, lat, lon):
+        """Les étapes publiées pour cet indicatif, gardées en mémoire seulement. Interroge les services si besoin."""
+        connu, a_jour = self.route_connue(indicatif)
+        if a_jour:
+            return connu
+        route, echec = None, False
+        for url, demander in ((self.url_vols, lambda: self._demander_vol(indicatif)),
+                              (self.url_trajets, lambda: self._demander_trajet(indicatif, lat, lon))):
+            if not url:
+                continue
+            try:
+                route = demander()
+            except Exception:  # service extérieur facultatif : la fiche s'affiche sans lui
+                echec = True
+                continue
+            if route and len(route) >= 2:
+                break
+            route = None
         if len(self._trajets) > 2000:
             self._trajets.clear()
-        self._trajets[indicatif] = (time.monotonic() + duree, trajet)
-        return trajet
+        duree = 86400 if route else 300 if echec else 6 * 3600
+        self._trajets[indicatif] = (time.monotonic() + duree, route, echec and not route)
+        return route
+
+    def route_connue(self, indicatif):
+        """(étapes ou None, réponse encore valable), sans attendre les services extérieurs."""
+        connu = self._trajets.get(indicatif)
+        return (connu[1], True) if connu and connu[0] > time.monotonic() else (None, False)
+
+    def trajet(self, indicatif, lat, lon, attendre=True):
+        if not indicatif or lat is None:
+            return None
+        route = self.chercher_route(indicatif, lat, lon) if attendre else self.route_connue(indicatif)[0]
+        return route if route and sur_la_route(route, lat, lon) else None
+
+    def trajet_aeroport(self, indicatif, sens, oaci):
+        """État du trajet d'un mouvement, et le couple (cet aéroport, celui d'où il vient ou vers lequel il part).
+
+        Un indicatif peut avoir changé de ligne : sans l'aéroport à la bonne place, le trajet n'est pas retenu.
+        """
+        if not indicatif:
+            return "sans_indicatif", None
+        route, a_jour = self.route_connue(indicatif)
+        if not a_jour:
+            return "attente", None
+        if not route:
+            return "indisponible" if self._trajets[indicatif][2] else "inconnu", None
+        codes, pas = [a["icao"] for a in route], -1 if sens == "arrivee" else 1
+        for i, code in enumerate(codes):
+            if code == oaci and 0 <= i + pas < len(codes) and codes[i + pas] != oaci:
+                return "connu", (route[i], route[i + pas])
+        return "ecarte", None
 
     def identite(self, avion):
         indicatif = avion["indicatif"] or ""
@@ -437,14 +514,6 @@ class Fiches:
         return {**self.chercher(avion["hex"]),
                 "compagnie": compagnie["n"] if compagnie else None,
                 "radio": (compagnie.get("r") or None) if compagnie else None}
-
-    def trajet_connu(self, indicatif):
-        """Le trajet s'il a déjà été demandé, sans attendre le service extérieur."""
-        connu = self._trajets.get(indicatif)
-        return connu[1] if connu and connu[0] > time.monotonic() else None
-
-    def fiche(self, avion):
-        return {**self.identite(avion), "trajet": self.trajet(avion["indicatif"], avion["lat"], avion["lon"])}
 
 
 def memoire_mo():
@@ -534,7 +603,7 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                     self._json({"trajet": fiches.trajet(avion["indicatif"], avion["lat"], avion["lon"])})
                 elif avion and fiches:
                     # Le trajet vient d'un service extérieur parfois lent : la fiche ne l'attend pas.
-                    self._json({**fiches.identite(avion), "trajet": fiches.trajet_connu(avion["indicatif"]), "carnet": note,
+                    self._json({**fiches.identite(avion), "trajet": fiches.trajet(avion["indicatif"], avion["lat"], avion["lon"], False), "carnet": note,
                                 "remarquable": fiches.genre(code)})
                 else:
                     self._introuvable()
@@ -635,7 +704,7 @@ def main():
             sources = [SourceHTTP(nom, s["url"], s.get("intervalle_s", 2))
                        for nom, s in (("locale", locale), (agregee.get("nom") or "agrégée", agregee))
                        if s.get("url")]
-        fiches = Fiches(config.get("dossier_bases") or RACINE, config.get("trajets_url"))
+        fiches = Fiches(config.get("dossier_bases") or RACINE, config.get("trajets_url"), config.get("vols_url"))
         carnet = None
         if config.get("dossier_donnees") and locale.get("url") and not args.demo:
             carnet = Carnet(Path(config["dossier_donnees"]) / "carnet.db", sources, fusionner, fiches,

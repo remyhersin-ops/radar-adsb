@@ -92,11 +92,11 @@ aside { display: grid; gap: 10px; align-content: start; min-width: 0; }
 @keyframes entree { from { transform: scale(1.06); } to { transform: none; } }
 
 /* Trajet */
-#f-trajet { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin-top: 12px; }
-#f-trajet strong { display: block; font-size: 24px; letter-spacing: -.5px; line-height: 1.1; }
-#f-trajet span { font-size: 13px; color: var(--doux); }
-#f-trajet div:last-child { text-align: right; }
-#f-trajet i { height: 2px; background: linear-gradient(90deg, var(--accent), var(--trait)); }
+.trajet { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; margin-top: 12px; }
+.trajet strong { display: block; font-size: 24px; letter-spacing: -.5px; line-height: 1.1; }
+.trajet span { font-size: 13px; color: var(--doux); }
+.trajet div:last-child { text-align: right; }
+.trajet i { height: 2px; background: linear-gradient(90deg, var(--accent), var(--trait)); }
 
 /* Écran de vol : toujours sombre, comme dans un cockpit */
 #f-ecran { margin-top: 12px; border-radius: 14px; background: #060a11; border: 1px solid #26354a; padding: 6px; }
@@ -302,6 +302,8 @@ nav { grid-template-columns: repeat(6, auto); }
 .collection .badge { position: static; grid-column: 2; justify-self: start; }
 
 #detail { width: min(560px, calc(100vw - 20px)); max-height: calc(100dvh - 20px); padding: 0; border: 1px solid var(--trait); border-radius: 18px; background: var(--panneau); color: var(--texte); overflow: auto; }
+.vols .ville { font-size: 15px; font-weight: 600; color: var(--texte); } .vols .sansville { font-style: italic; }
+.vol .sansville { margin: 12px 0 4px; color: var(--doux); } .vol h3 { margin: 14px 0 6px; font-size: 15px; }
 #detail::backdrop { background: #04101fb0; }
 #detail .corps { padding: 4px 14px 16px; }
 #detail .hero p { font-size: 15px; font-weight: 550; } #detail .hero .modele { font-weight: 400; font-size: 14px; }

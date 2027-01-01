@@ -317,6 +317,51 @@ class Memoire(unittest.TestCase):
                 self.carnet._surveiller(self.sources[0].lire()[1], T + 5 * k)
             self.assertEqual([(m[1], m[7]) for m in self.carnet._mouvements], [("arrivee", "26")] * attendu)
 
+    def decoller(self, T, **k):
+        seuil, c = (50.5685, 3.12223), math.radians(257.3)
+        for i in range(4):
+            km = 1 + i * 0.4
+            self.bruts = [self.avion(lat=seuil[0] + km / 111.195 * math.cos(c), track=257, baro_rate=2000, gs=160, alt_baro=800 + 300 * i,
+                                     lon=seuil[1] + km / (111.195 * math.cos(math.radians(seuil[0]))) * math.sin(c), **k)]
+            self.carnet.observer(T + 5 * i)
+
+    def test_indicatif_recu_apres_le_decollage(self):
+        T = 1_700_000_000
+        self.carnet.fiches.compagnies = {"RYR": {"n": "Ryanair"}}
+        for ecrit_avant in (False, True):
+            self.decoller(T, flight=None)
+            if ecrit_avant:
+                self.carnet.ecrire(T + 20)
+                self.assertIsNone(self.carnet.mouvements(T + 21)["mouvements"][0]["indicatif"])
+            self.bruts = [self.avion(flight="RYR51RG")]
+            self.carnet.observer(T + 120)
+            self.carnet.ecrire(T + 130)
+            m = self.carnet.mouvements(T + 200)["mouvements"][0]
+            self.assertEqual((m["t"], m["sens"], m["indicatif"], m["compagnie"]), (T + 5, "depart", "RYR51RG", "Ryanair"))
+            T += 86400 * 2
+        # Entendu trop tard : c'est peut-être un autre vol.
+        self.decoller(T, flight=None)
+        self.bruts = [self.avion()]
+        self.carnet.observer(T + 1000)
+        self.carnet.ecrire(T + 1010)
+        self.assertIsNone(self.carnet.mouvements(T + 1100)["mouvements"][0]["indicatif"])
+
+    def test_mouvements_passes_completes(self):
+        T = 1_700_000_000
+        self.carnet._ecrit_a = T
+        self.decoller(T, flight=None, r="EI-ABC")
+        self.bruts = [self.avion(flight="RYR51RG")]
+        self.carnet.observer(T + 300)
+        self.carnet.ecrire(T + 310)
+        db = carnet.sqlite3.connect(self.carnet.chemin)
+        with db: db.execute("UPDATE mouvements SET indicatif=NULL")  # comme l'ancienne version, qui ne complétait rien
+        db.close()
+        suite = self.ouvrir()
+        self.assertIsNone(suite.mouvements(T + 400)["mouvements"][0]["indicatif"])
+        suite.retrouver_indicatifs()
+        suite.ecrire(T + 400)
+        self.assertEqual(suite.mouvements(T + 400)["mouvements"][0]["indicatif"], "RYR51RG")
+
     def test_metar(self):
         m = carnet.lire_metar("LFQQ 311730Z VRB03G15KT 0800 -SHRA FG BKN004 M01/M02 Q0998 NOSIG=")
         self.assertEqual((m["vent_de"], m["vent_kt"], m["rafales_kt"], m["visibilite_m"], m["temp"], m["qnh"], m["temps"], m["nuages"]),
@@ -361,8 +406,55 @@ class Bases(unittest.TestCase):
                 self.assertEqual(f.chercher(f"{i * 7:06x}")["immat"], f"R{i}")
             for absent in ("000000", "000008", "ffffff"):
                 self.assertEqual(f.chercher(absent), {})
-            r = f.fiche(serveur.normaliser({"hex": "000007", "flight": "AFR12"}, "x"))
-            self.assertEqual((r["compagnie"], r["radio"], r["militaire"], r["trajet"]), ("Air France", "AIRFRANS", True, None))
+            r = f.identite(serveur.normaliser({"hex": "000007", "flight": "AFR12"}, "x"))
+            self.assertEqual((r["compagnie"], r["radio"], r["militaire"]), ("Air France", "AIRFRANS", True))
+
+
+class Trajets(unittest.TestCase):
+    def aeroport(self, iata, icao, ville, lat, lon):
+        return {"iata_code": iata, "icao_code": icao, "municipality": ville, "latitude": lat, "longitude": lon}
+
+    def setUp(self):
+        LIL, GVA = self.aeroport("LIL", "LFQQ", "Lille/Lesquin", 50.56, 3.09), self.aeroport("GVA", "LSGG", "Geneva", 46.24, 6.11)
+        MXP, MAN = self.aeroport("MXP", "LIMC", "Milan", 45.63, 8.72), self.aeroport("MAN", "EGCC", "Manchester", 53.35, -2.28)
+        vols = {"EZS1343": (GVA, LIL), "EZS59BH": (LIL, GVA), "EJU583N": (MXP, MAN)}
+        self.demandes, self.panne = [], False
+        cas = self
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                n = self.path.split("/")[-1]
+                cas.demandes.append(n)
+                vol = vols.get(n)
+                corps = {"response": {"flightroute": {"origin": vol[0], "destination": vol[1]}} if vol else "unknown callsign"}
+                self.send_response(500 if cas.panne else 200 if vol else 404)
+                self.end_headers()
+                self.wfile.write(json.dumps(corps).encode())
+            def log_message(self, *_): pass
+        s = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close); self.addCleanup(s.shutdown)
+        self.fiches = serveur.Fiches("/nulle/part", None, f"http://127.0.0.1:{s.server_port}/callsign")
+
+    def etat(self, indicatif, sens):
+        if indicatif: self.fiches.chercher_route(indicatif, 50.56, 3.1)
+        etat, etapes = self.fiches.trajet_aeroport(indicatif, sens, "LFQQ")
+        return etat, etapes and [e["ville"] for e in etapes]
+
+    def test_mouvements(self):
+        self.assertEqual(self.fiches.trajet_aeroport("EZS1343", "arrivee", "LFQQ"), ("attente", None))
+        self.assertEqual(self.etat("EZS1343", "arrivee"), ("connu", ["Lille", "Genève"]))
+        self.assertEqual(self.etat("EZS59BH", "depart"), ("connu", ["Lille", "Genève"]))
+        self.assertEqual(self.etat("EZS1343", "depart"), ("ecarte", None))   # sens contraire
+        self.assertEqual(self.etat("EJU583N", "arrivee"), ("ecarte", None))  # trajet publié sans Lille
+        self.assertEqual(self.etat("XXX1", "arrivee"), ("inconnu", None))
+        self.assertEqual(self.etat(None, "depart"), ("sans_indicatif", None))
+        self.assertEqual(len(self.demandes), 4)  # une seule demande par indicatif, même inconnu
+        self.panne = True
+        self.assertEqual(self.etat("VOE8JV", "arrivee"), ("indisponible", None))
+
+    def test_carte(self):
+        self.assertEqual([e["code"] for e in self.fiches.trajet("EZS1343", 48.5, 4.6)], ["GVA", "LIL"])
+        self.assertIsNone(self.fiches.trajet("EZS1343", 55.0, -5.0))  # trop loin de la ligne
 
 
 class Reseau(unittest.TestCase):
