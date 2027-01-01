@@ -21,7 +21,8 @@ appliquerTheme(document.documentElement.dataset.theme || "");
 
 let tri = { cle: "km", sens: 1 }, suivi = false, page = "carte";
 let auto = true;
-let carte, centre = null, portee = 100, choisi = null, tous = [], lieux = [], anneaux, cercles = true, cadree = true;
+/* `maison` : centre configuré, près de l'antenne. `centre` : le point d'où partent les distances, la maison ou moi. */
+let carte, maison = null, centre = null, portee = 100, choisi = null, tous = [], lieux = [], anneaux, cercles = true, cadree = true;
 const marqueurs = new Map();
 const lignes = new Map();
 
@@ -30,7 +31,8 @@ const nom = (a) => a.indicatif || a.immat || a.hex.toUpperCase();
 const urgence = (a) => a.squawk in URGENCES;
 const altitude = (a) => a.au_sol ? "Au sol" : nf(a.altitude_ft, " ft");
 function distance(a) {
-  if (a.distance_nm !== null) return a.distance_nm * 1.852;
+  // Le récepteur donne la distance depuis la maison : elle ne vaut plus « Autour de moi ».
+  if (centre === maison && a.distance_nm !== null) return a.distance_nm * 1.852;
   if (!centre || !a.position_recente) return null;
   return carte.distance(centre, [a.lat, a.lon]) / 1000;
 }
@@ -199,7 +201,8 @@ function placerLieux() {
 function dessinerCercles() {
   anneaux.clearLayers();
   if (!centre) return;
-  L.circleMarker(centre, { radius: 5, className: "centre", interactive: false }).addTo(anneaux);
+  if (maison && centre !== maison) L.circleMarker(maison, { radius: 4, className: "centre", interactive: false }).addTo(anneaux);
+  L.circleMarker(centre, { radius: centre === maison ? 5 : 7, className: centre === maison ? "centre" : "centre moi", interactive: false }).addTo(anneaux);
   if (!cercles) return;
   for (let i = 1; i <= 4; i++) {
     const km = portee * i / 4;
@@ -219,7 +222,7 @@ function choisir(hex, main = true) {
   if (hex !== choisi) suivi = false;
   choisi = hex;
   const a = tous.find((x) => x.hex === hex);
-  if (a?.position_recente && !carte.getBounds().pad(-0.05).contains([a.lat, a.lon])) carte.panTo([a.lat, a.lon]);
+  if (a?.position_recente && !carte.getBounds().pad(-0.05).contains([a.lat, a.lon])) { cadree = false; carte.panTo([a.lat, a.lon]); }
   afficher();
   // Les mesures techniques du flux agrégé ne sont envoyées que pour l'avion choisi.
   if (a && a.source !== "locale") actualiser(true);
@@ -618,12 +621,21 @@ async function lireJSON(url) {
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 }
-/* Seul le trafic utile à l'écran est demandé. 50 km au moins, pour les compteurs de proximité. */
+/* Seul le trafic utile à l'écran est demandé. 50 km au moins, pour les compteurs de proximité.
+   Le serveur compte depuis la maison. « Autour de moi », on agrandit le rayon demandé pour englober ma zone,
+   puis on trie ici : ma position ne quitte pas l'appareil. */
 function adresseAvions() {
   const p = new URLSearchParams();
-  if (centre && limite() !== Infinity) p.set("rayon", Math.max(50, limite()) + 2);
+  if (maison && limite() !== Infinity) {
+    const km = Math.max(50, limite()) + 2;
+    p.set("rayon", centre === maison ? km : Math.ceil((km + carte.distance(maison, centre) / 1000) / 50) * 50);
+  }
   if (choisi) p.set("choisi", choisi);
   return "/api/avions" + (p.size ? "?" + p : "");
+}
+function ranger() {
+  for (const a of tous) a.km = distance(a);
+  tous.sort((a, b) => b.position_recente - a.position_recente || (a.km ?? 1e9) - (b.km ?? 1e9) || a.hex.localeCompare(b.hex));
 }
 let total = 0;
 async function actualiser(unique) {
@@ -635,8 +647,8 @@ async function actualiser(unique) {
       recuA = performance.now();
       total = d.total ?? d.avions.length;
       const premier = !tous.length && d.avions.length;
-      tous = d.avions.map((a) => ({ ...a, classe: Avions.classe(a), pays: Avions.pays(a), km: distance(a) }))
-        .sort((a, b) => b.position_recente - a.position_recente || (a.km ?? 1e9) - (b.km ?? 1e9) || a.hex.localeCompare(b.hex));
+      tous = d.avions.map((a) => ({ ...a, classe: Avions.classe(a), pays: Avions.pays(a) }));
+      ranger();
       const s = d.sources[0];
       majSources(d.sources);
       const compte = (x) => x.avions ?? tous.filter((a) => [a.source, ...(a.aussi || [])].includes(x.nom)).length;
@@ -673,7 +685,8 @@ async function demarrer() {
   let c;
   try { c = await lireJSON("/api/config"); }
   catch { etat("coupee", "Hors ligne", "Application injoignable, nouvel essai…"); setTimeout(demarrer, 3000); return; }
-  centre = c.centre || null;
+  centre = maison = c.centre || null;
+  if (c.adresse_sure) { $("st-sure").hidden = false; $("st-adresse").href = c.adresse_sure; }
   portee = c.portee_km || 100;
   if (!PORTEES.includes(portee)) PORTEES.push(portee);
   for (const p of PORTEES.sort((a, b) => a - b)) $("portee").add(new Option(`${p} km`, p));
@@ -692,6 +705,7 @@ async function demarrer() {
   carte.setView(centre || [50, 3], 7);
   anneaux = L.layerGroup().addTo(carte);
   cadrer(portee);
+  Repere.demarrer(c.adresse_sure);
   let taille;
   new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
   // Un zoom ou un déplacement à la main change la vue, pas la portée choisie.

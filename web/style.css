@@ -368,3 +368,19 @@ nav { grid-template-columns: repeat(6, auto); }
   #replay { padding: 6px 12px; } .frise { height: 42px; margin-top: 4px; } #r-note { display: none; }
 }
 @media (max-width: 350px) { .badge + em { top: 36px; } }
+
+/* Autour de moi, autour de la maison */
+#repere { grid-column: 1 / -1; display: flex; gap: 4px; padding: 3px; background: var(--creux); border: 1px solid var(--trait); border-radius: 10px; }
+#repere button { flex: 1; min-height: 36px; padding: 0 8px; background: transparent; border-radius: 8px; }
+#repere [aria-pressed="true"] { background: var(--choix); }
+#lieu { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 12px; border-bottom: 1px solid var(--trait); font-size: 13px; color: var(--doux); }
+#lieu p { flex: 1 1 200px; }
+#lieu div { display: flex; flex-wrap: wrap; gap: 6px; }
+#lieu button, #lieu a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border: 1px solid var(--trait); border-radius: 10px; background: none; color: var(--accent); text-decoration: none; }
+.leaflet-container path.centre.moi { fill: var(--ok); stroke-width: 3; }
+body.pose #carte { cursor: crosshair; }
+body.pose .avion { pointer-events: none !important; }
+#st-sure ol { margin: 8px 0 12px; padding-left: 20px; font-size: 13px; color: var(--doux); } #st-sure li { margin-bottom: 4px; }
+#st-sure .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (min-width: 900px) and (max-height: 760px) { #repere { grid-column: auto; } .reglages { grid-template-columns: minmax(280px, 1.6fr) repeat(4, minmax(0, 1fr)); } #repere button { min-height: 30px; font-size: 13px; } }
+@media (min-width: 900px) and (max-width: 1290px) and (max-height: 760px) { .reglages label { display: block; padding: 3px 8px 0; font-size: 11px; } .reglages select { padding: 0; min-height: 22px; font-size: 13px; } #repere button { white-space: nowrap; padding: 0 6px; } }

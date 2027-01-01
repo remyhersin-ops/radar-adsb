@@ -13,7 +13,7 @@ bash "$D/installer.sh"
 exit
 __ARCHIVE__
 T
-  tar cz --owner=0 --group=0 --exclude=__pycache__ serveur.py carnet.py recompter.py sauvegarde.py configurer.py config.exemple.json installer.sh \
+  tar cz --owner=0 --group=0 --exclude=__pycache__ serveur.py carnet.py recompter.py sauvegarde.py certificat.py configurer.py config.exemple.json installer.sh \
     radar-adsb.service radar-readsb.service \
     radar-sauvegarde.service radar-sauvegarde.timer web | base64
 } > "$1"

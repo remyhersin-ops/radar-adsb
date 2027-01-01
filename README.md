@@ -17,6 +17,14 @@ Au premier lancement, trois questions : l'adresse de `aircraft.json` sur le réc
 Les réponses restent sur la machine, dans `/etc/radar-adsb/config.json`, et sont conservées lors des mises à jour.
 La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pas sur Internet.
 
+## Autour de moi
+
+Les distances, les cercles et la portée partent de la maison, ou de la position de l'appareil. Cette position ne quitte pas le navigateur.
+iOS ne la donne qu'à une page https : l'installateur prépare donc une deuxième adresse, `https://IP:8443`, à côté de l'adresse http.
+Son certificat est signé par une autorité créée sur la machine, à installer une fois sur chaque appareil (page Station). La clé de cette autorité est détruite aussitôt : elle ne peut servir pour aucun autre site.
+Cinq certificats sont préparés d'avance, soit plus de dix ans. Si l'adresse IP de la machine change, l'installateur en refait, à installer à nouveau.
+`"https_port": null` dans la configuration désactive cette adresse.
+
 ## Sauvegarder
 
 `sudo radar-sauvegarde configurer` demande un partage réseau SMB (le disque d'une Freebox par exemple) et y dépose une copie du carnet chaque nuit.
