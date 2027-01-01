@@ -405,7 +405,10 @@ class Carnet:
 
     def heure_replay(self, debut):
         images = self._lire("SELECT t, d FROM images WHERE t>=? AND t<? ORDER BY t", debut, debut + 3600)
-        return b'{"images":[' + b",".join(b"[%d,%s]" % (t, zlib.decompress(d)) for t, d in images) + b"]}"
+        corps = b",".join(b"[%d,%s]" % (t, zlib.decompress(d)) for t, d in images)
+        codes = {c.decode() for c in re.findall(rb'\["([0-9a-f]{6})"', corps)}
+        genres = {c: g for c in codes if (g := self.fiches.genre(c))}
+        return b'{"images":[' + corps + b'],"remarquables":' + json.dumps(genres).encode() + b"}"
 
     def mouvements(self, t):
         a = self.aeroport

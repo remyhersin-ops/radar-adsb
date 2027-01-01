@@ -217,6 +217,13 @@ class Memoire(unittest.TestCase):
         j = {(e["hex"], e["genre"]): e for e in c.journal()["evenements"]}
         self.assertEqual(set(j), {("3b7777", "militaire"), ("abcde1", "rare"), ("4ca80b", "7700")})
         self.assertAlmostEqual(j["abcde1", "rare"]["km_min"], 18.52)
+        # Cocardes et étoiles : même tri pour la carte en direct et pour le replay.
+        fiches = c.fiches
+        self.assertEqual([fiches.genre(h) for h in ("3b7777", "abcde1", "4ca80b", "000000", "abcde2")], ["militaire", "rare", None, None, None])
+        self.assertFalse(fiches.chercher("000000")["militaire"])
+        direct = serveur.alleger({"sources": [], "avions": [serveur.normaliser({"hex": "3b7777"}, "locale")]}, None, None, "", fiches)
+        self.assertEqual(direct["avions"][0]["remarquable"], "militaire")
+        self.assertEqual(json.loads(c.heure_replay(T))["remarquables"], {"3b7777": "militaire", "abcde1": "rare"})
         self.assertEqual((j["abcde1", "rare"]["categorie"], j["3b7777", "militaire"]["immat"]), ("Historic", "F-RAFA"))
         suite = self.ouvrir()  # un redémarrage prolonge l'événement au lieu d'en créer un autre
         for k in range(8, 12): suite.observer(T + 5 * k)
