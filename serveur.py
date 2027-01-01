@@ -352,9 +352,9 @@ class Fiches:
     La base (650 000 avions, triée par code hex) reste sur le disque : on y cherche par dichotomie.
     """
 
-    def __init__(self, dossier, url_trajets=None, url_vols=None):
+    def __init__(self, dossier, url_trajets=None, url_vols=None, url_routes=None):
         self.base = Path(dossier) / "aircraft.csv"
-        self.url_trajets, self.url_vols = url_trajets, url_vols
+        self.url_trajets, self.url_vols, self.url_routes = url_trajets, url_vols, url_routes
         try:
             octets = (Path(dossier) / "operators.js").read_bytes()
             self.compagnies = json.loads(gzip.decompress(octets) if octets[:2] == b"\x1f\x8b" else octets)
@@ -430,16 +430,35 @@ class Fiches:
         icao, ville = texte(icao), texte(ville)
         return {"code": texte(code) or icao, "icao": icao, "ville": VILLES.get(ville, ville), "lat": nombre(lat), "lon": nombre(lon)}
 
-    def _demander_vol(self, indicatif):
-        """Étapes d'après adsbdb.com, qui ne reçoit que l'indicatif. None s'il ne le connaît pas."""
-        requete = urllib.request.Request(f"{self.url_vols.rstrip('/')}/{quote(indicatif, safe='')}", headers={"User-Agent": "radar-adsb"})
+    @staticmethod
+    def _demander_indicatif(url, indicatif):
+        """La réponse d'un service qui ne reçoit que l'indicatif, ou None s'il ne le connaît pas."""
+        requete = urllib.request.Request(f"{url.rstrip('/')}/{quote(indicatif, safe='')}", headers={"User-Agent": "radar-adsb"})
         try:
             with urllib.request.urlopen(requete, timeout=DELAI_RESEAU_S) as r:
-                vol = json.loads(r.read(200_000))["response"]["flightroute"]
+                return json.loads(r.read(200_000))
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
             raise
+
+    def _demander_route(self, indicatif):
+        """Étapes d'après hexdb.io, qui donne le nom de l'aéroport mais pas la ville."""
+        reponse = self._demander_indicatif(self.url_routes, indicatif)
+        return reponse and [self._escale(a.get("iata"), a.get("icao"), self._lieu(a.get("name")), a.get("latitude"), a.get("longitude"))
+                            for a in reponse["airports"]]
+
+    @staticmethod
+    def _lieu(nom):
+        """« Bordeaux-Merignac Airport » devient « Bordeaux-Merignac »."""
+        return re.sub(r"\s*\(.*|\s+(International\s+)?Airport\b.*", "", nom) if isinstance(nom, str) else None
+
+    def _demander_vol(self, indicatif):
+        """Étapes d'après adsbdb.com, qui ne reçoit que l'indicatif. None s'il ne le connaît pas."""
+        reponse = self._demander_indicatif(self.url_vols, indicatif)
+        if reponse is None:
+            return None
+        vol = reponse["response"]["flightroute"]
         return [self._escale(a.get("iata_code"), a.get("icao_code"), a.get("municipality"), a.get("latitude"), a.get("longitude"))
                 for a in (vol.get("origin"), vol.get("midpoint"), vol.get("destination")) if a]
 
@@ -458,6 +477,7 @@ class Fiches:
     def _services(self, indicatif=None, lat=None, lon=None):
         """Les services configurés, dans l'ordre où les interroger."""
         return ([lambda: self._demander_vol(indicatif)] if self.url_vols else []) \
+            + ([lambda: self._demander_route(indicatif)] if self.url_routes else []) \
             + ([lambda: self._demander_trajet(indicatif, lat, lon)] if self.url_trajets else [])
 
     def chercher_route(self, indicatif, lat, lon, convient):
@@ -724,7 +744,7 @@ def main():
             sources = [SourceHTTP(nom, s["url"], s.get("intervalle_s", 2))
                        for nom, s in (("locale", locale), (agregee.get("nom") or "agrégée", agregee))
                        if s.get("url")]
-        fiches = Fiches(config.get("dossier_bases") or RACINE, config.get("trajets_url"), config.get("vols_url"))
+        fiches = Fiches(config.get("dossier_bases") or RACINE, config.get("trajets_url"), config.get("vols_url"), config.get("routes_url"))
         carnet = None
         if config.get("dossier_donnees") and locale.get("url") and not args.demo:
             carnet = Carnet(Path(config["dossier_donnees"]) / "carnet.db", sources, fusionner, fiches,
