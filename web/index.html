@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Radar ADS-B</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/vendor/leaflet.css">
+<link rel="stylesheet" href="/style.css">
+<script>
+  try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+</script>
+</head>
+<body>
+<header>
+  <div class="marque"><p class="surtitre">Espace aérien, ADS-B</p><h1>Radar<span>.</span></h1></div>
+  <nav aria-label="Pages"><button type="button" id="o-carte" aria-pressed="true">Carte</button><button type="button" id="o-replay" aria-pressed="false">Replay</button><button type="button" id="o-carnet" aria-pressed="false">Carnet</button><button type="button" id="o-aeroport" aria-pressed="false">Lesquin</button><button type="button" id="o-station" aria-pressed="false">Station</button></nav>
+  <div class="stats">
+    <div><strong id="s-total">–</strong><span>Appareils</span></div>
+    <div><strong id="s-proche">–</strong><span>Plus proche</span></div>
+    <div><strong id="s-15">–</strong><span>À moins de 15 km</span></div>
+  </div>
+  <div class="droite">
+    <p id="etat" role="status">Connexion…</p>
+    <button id="theme" type="button"></button>
+    <p id="sources"></p>
+  </div>
+</header>
+<main id="p-carte">
+  <div class="cadre">
+    <div class="reglages">
+      <label>Portée<select id="portee"></select></label>
+      <label>Vecteurs<select id="vecteurs">
+        <option value="0">Masqués</option><option value="1">1 min</option><option value="2" selected>2 min</option><option value="5">5 min</option><option value="10">10 min</option>
+      </select></label>
+      <label>Trafic<select id="filtre">
+        <option value="tous">Tous</option>
+        <option value="proche">Proches (15 km)</option>
+        <option value="sol">Au sol</option>
+        <option value="urgence">Urgence squawk</option>
+        <optgroup label="Type d’aéronef" id="types"></optgroup>
+      </select></label>
+      <label>Couleurs<select id="couleurs"><option value="altitude">Altitude</option><option value="source">Source</option></select></label>
+    </div>
+    <div class="zone">
+      <div id="carte" aria-label="Carte des avions"></div>
+      <div class="outils">
+        <button id="plus" type="button" aria-label="Zoom avant">+</button>
+        <button id="moins" type="button" aria-label="Zoom arrière">−</button>
+        <button id="centrer" type="button" aria-label="Recentrer" title="Recentrer">⌖</button>
+        <button id="cercles" type="button" aria-label="Cercles de distance" title="Cercles de distance" aria-pressed="true">◎</button>
+      </div>
+      <p id="couverture"></p>
+    </div>
+    <div id="replay" hidden>
+      <div class="lecteur">
+        <button type="button" id="r-jouer" aria-label="Lecture">▶</button>
+        <strong id="r-heure">--:--</strong>
+        <label>Jour<select id="r-jour"></select></label>
+        <label>Vitesse<select id="r-vitesse"><option value="20">× 20</option><option value="60" selected>× 60</option><option value="180">× 180</option><option value="600">× 600</option></select></label>
+      </div>
+      <div class="frise"><div id="r-frise" aria-hidden="true"></div><input type="range" id="r-temps" min="0" max="86400" step="10" value="0" aria-label="Heure du replay"></div>
+      <p id="r-note"></p>
+    </div>
+    <div class="altitudes">
+      <div class="regle"><input type="range" id="alt-min" min="0" max="45000" step="1000" value="0" aria-label="Altitude minimale"><input type="range" id="alt-max" min="0" max="45000" step="1000" value="45000" aria-label="Altitude maximale"></div>
+      <p><span id="alt-texte"></span><button type="button" id="alt-tout" hidden>Tout afficher</button></p>
+    </div>
+  </div>
+  <section class="bandeau" aria-label="Avions les plus proches"><div class="entete"><h2>Au plus près</h2><button type="button" id="auto" aria-pressed="true">Afficher l’avion qui passe</button></div><ul id="proches"></ul></section>
+  <aside>
+    <section class="panneau" id="fiche" aria-label="Appareil sélectionné">
+      <div id="hero"></div>
+      <div id="f-alerte" class="alerte" role="alert" hidden></div>
+      <div id="f-trajet" hidden></div>
+      <div id="f-ecran"></div>
+      <dl class="mesures" id="f-mesures"></dl>
+      <div class="actions" id="f-actions"></div>
+      <div id="f-identite"></div>
+      <details id="f-tech"><summary>Données techniques</summary><dl class="mesures" id="f-technique"></dl></details>
+      <p id="f-source"></p>
+    </section>
+    <details class="panneau" id="trafic">
+      <summary id="trafic-titre">Trafic</summary>
+      <input type="search" id="recherche" placeholder="Indicatif, modèle, immatriculation…" aria-label="Rechercher un avion">
+      <table><thead><tr>
+        <th><button type="button" data-tri="nom">Vol</button></th><th><button type="button" data-tri="type">Type</button></th>
+        <th><button type="button" data-tri="altitude_ft">Alt. ft</button></th><th><button type="button" data-tri="vitesse_kt">kt</button></th>
+        <th><button type="button" data-tri="km">km</button></th>
+      </tr></thead><tbody id="avions"></tbody></table>
+    </details>
+    <details class="panneau" id="legende">
+      <summary>Légende</summary>
+      <p>En mode Altitude, la couleur suit la règle sous la carte. En mode Source :</p>
+      <ul class="couleurs">
+        <li class="c-haut">Antenne locale</li><li class="c-bas">Locale, sous 5 000 ft</li><li class="c-reseau">Flux agrégé</li>
+        <li class="c-sol">Au sol</li><li class="c-urgence">Urgence squawk</li><li class="c-choisi">Sélection</li>
+      </ul>
+      <ul id="silhouettes"></ul>
+      <p>Le trait devant un avion montre où il sera dans le délai choisi, à vitesse et cap constants. Fond de carte schématique, non destiné à la navigation.</p>
+    </details>
+  </aside>
+</main>
+<main id="p-carnet" class="page" hidden>
+  <div class="tuiles" id="c-chiffres"></div>
+  <div class="barre">
+    <div class="segments" role="group" aria-label="Collection">
+      <button type="button" data-vue="avions" aria-pressed="true">Avions</button><button type="button" data-vue="type" aria-pressed="false">Types</button><button type="button" data-vue="compagnie" aria-pressed="false">Compagnies</button><button type="button" data-vue="pays" aria-pressed="false">Pays</button>
+    </div>
+    <input type="search" id="c-recherche" placeholder="Immatriculation, type, compagnie…" aria-label="Rechercher dans le carnet">
+    <button type="button" id="c-nouveaux" aria-pressed="false">Premières fois</button>
+    <select id="c-tri" aria-label="Trier"><option value="derniere">Dernier passage</option><option value="premiere">Première capture</option><option value="passages">Plus de passages</option><option value="km_min">Passé le plus près</option></select>
+  </div>
+  <p id="c-filtre" hidden><span></span><button type="button">Tout afficher</button></p>
+  <ul id="c-grille" class="grille"></ul>
+  <button type="button" id="c-plus" hidden>Afficher la suite</button>
+</main>
+<main id="p-aeroport" class="page" hidden>
+  <section class="panneau aero"><div id="a-rose"></div><div><h2 id="a-nom"></h2><p id="a-piste"></p><dl class="mesures" id="a-meteo"></dl><p id="a-metar"></p></div></section>
+  <div class="tableaux">
+    <section class="panneau vols"><h2>Arrivées <span id="a-nba"></span></h2><ul id="a-arrivee"></ul></section>
+    <section class="panneau vols"><h2>Départs <span id="a-nbd"></span></h2><ul id="a-depart"></ul></section>
+  </div>
+</main>
+<dialog id="detail" aria-label="Avion du carnet"></dialog>
+<main id="p-station" hidden>
+  <section class="large"><h2>Records de la station</h2><ul class="grille" id="st-records"></ul></section>
+  <section class="panneau large"><h2>Avions captés par jour</h2><div id="st-jours"></div></section>
+  <section class="panneau large"><h2>Sources</h2><div id="st-sources"></div></section>
+  <section class="panneau"><h2>Réception</h2><dl class="mesures" id="st-chiffres"></dl><p id="st-note"></p></section>
+  <section class="panneau"><h2>Portée par direction</h2><div id="st-portee"></div></section>
+  <section class="panneau"><h2>Application</h2><dl class="mesures" id="st-app"></dl></section>
+</main>
+<script src="/vendor/leaflet.js"></script>
+<script src="/avions.js"></script>
+<script src="/types.js"></script>
+<script src="/instruments.js"></script>
+<script src="/photos.js"></script>
+<script src="/app.js"></script>
+<script src="/pages.js"></script>
+</body>
+</html>

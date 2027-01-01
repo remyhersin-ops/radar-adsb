@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""Radar ADS-B : lit aircraft.json sur le Pi et sert la carte.
+
+Bibliothèque standard uniquement : rien à compiler sur ARM64.
+"""
+import argparse
+import gzip
+import json
+import math
+import re
+import signal
+import sqlite3
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from carnet import Carnet
+
+RACINE = Path(__file__).resolve().parent
+TAILLE_MAX = 16 * 1024 * 1024
+DELAI_RESEAU_S = 5
+ATTENTE_MAX_S = 30
+# Au-delà, une position n'est plus dessinée et un avion muet disparaît.
+POSITION_MAX_S = 60
+AVION_MAX_S = 60
+# Le Pi peut continuer à servir un fichier que son décodeur n'écrit plus.
+FIGE_APRES_S = 15
+# readsb écrit son fichier même quand il ne reçoit plus rien : on surveille aussi les messages.
+MUET_APRES_S = 60
+
+FICHIERS = {
+    "/": ("web/index.html", "text/html; charset=utf-8"),
+    "/app.js": ("web/app.js", "text/javascript; charset=utf-8"),
+    "/avions.js": ("web/avions.js", "text/javascript; charset=utf-8"),
+    "/photos.js": ("web/photos.js", "text/javascript; charset=utf-8"),
+    "/pages.js": ("web/pages.js", "text/javascript; charset=utf-8"),
+    "/types.js": ("web/types.js", "text/javascript; charset=utf-8"),
+    "/instruments.js": ("web/instruments.js", "text/javascript; charset=utf-8"),
+    "/fond.json": ("web/fond.json", "application/json; charset=utf-8"),
+    "/style.css": ("web/style.css", "text/css; charset=utf-8"),
+    "/vendor/leaflet.js": ("web/vendor/leaflet.js", "text/javascript; charset=utf-8"),
+    "/vendor/leaflet.css": ("web/vendor/leaflet.css", "text/css; charset=utf-8"),
+}
+
+# Mesures techniques recopiées telles quelles quand l'avion les émet.
+TECHNIQUE = ("ias", "tas", "mach", "roll", "true_heading", "wd", "ws", "oat", "nav_altitude_mcp",
+             "nav_heading", "nav_qnh", "alt_geom", "geom_rate", "rssi", "messages", "nac_p")
+
+HEX_VALIDE = re.compile(r"^~?[0-9a-f]{6}$")
+
+
+def nombre(valeur):
+    if isinstance(valeur, bool) or not isinstance(valeur, (int, float)):
+        return None
+    return valeur if math.isfinite(valeur) else None
+
+
+def texte(valeur):
+    return (valeur.strip() or None) if isinstance(valeur, str) else None
+
+
+def position(objet):
+    """(lat, lon, âge) si l'objet contient une position valable, sinon None."""
+    if not isinstance(objet, dict):
+        return None
+    lat, lon = nombre(objet.get("lat")), nombre(objet.get("lon"))
+    if lat is None or lon is None or abs(lat) > 90 or abs(lon) > 180:
+        return None
+    return lat, lon, nombre(objet.get("seen_pos")) or 0
+
+
+def normaliser(brut, source, retard=0):
+    """Convertit un avion du format readsb. `retard` : âge du relevé en secondes."""
+    if not isinstance(brut, dict):
+        return None
+    code = (texte(brut.get("hex")) or "").lower()
+    if not HEX_VALIDE.match(code):
+        return None
+    vu = (nombre(brut.get("seen")) or 0) + retard
+    if vu > AVION_MAX_S:
+        return None
+    pos = position(brut) or position(brut.get("lastPosition"))
+    alt = brut.get("alt_baro")
+    avion = {
+        "hex": code,
+        "source": source,
+        "indicatif": texte(brut.get("flight")),
+        "immat": texte(brut.get("r")),
+        "type": texte(brut.get("t")),
+        "modele": texte(brut.get("desc")),
+        "au_sol": alt == "ground",
+        "altitude_ft": nombre(alt),
+        "vitesse_kt": nombre(brut.get("gs")),
+        "cap": nombre(brut.get("track", brut.get("calc_track"))),
+        "vario_ft_min": nombre(brut.get("baro_rate")),
+        "squawk": texte(brut.get("squawk")),
+        "distance_nm": nombre(brut.get("r_dst")),
+        "tech": {c: brut[c] for c in TECHNIQUE if nombre(brut.get(c)) is not None},
+        "vu_s": round(vu, 1),
+        "lat": None,
+        "lon": None,
+        "position_age_s": None,
+        "position_recente": False,
+    }
+    if pos:
+        age = pos[2] + retard
+        avion.update(lat=pos[0], lon=pos[1], position_age_s=round(age, 1),
+                     position_recente=age <= POSITION_MAX_S)
+    return avion
+
+
+class Station:
+    """Statistiques de réception d'une source, remises à zéro à minuit."""
+
+    def __init__(self):
+        self.jour, self.depuis = None, None
+        self.vus, self.pic, self.secteurs = set(), 0, [0] * 8
+        self.debit, self._messages, self._instant = None, None, None
+
+    def noter(self, bruts, messages=None, now=None):
+        jour = time.strftime("%Y-%m-%d")
+        if jour != self.jour:
+            self.jour, self.depuis = jour, time.strftime("%H:%M")
+            self.vus, self.pic, self.secteurs = set(), 0, [0] * 8
+        recus = [b for b in bruts if isinstance(b, dict) and isinstance(b.get("hex"), str)]
+        self.vus.update(b["hex"] for b in recus)
+        self.pic = max(self.pic, len(recus))
+        for b in recus:
+            dist, cap = nombre(b.get("r_dst")), nombre(b.get("r_dir"))
+            if dist is not None and cap is not None:
+                s = round(cap / 45) % 8
+                self.secteurs[s] = max(self.secteurs[s], dist)
+        if messages is not None and now is not None:
+            if self._instant is not None and now > self._instant and messages >= self._messages:
+                self.debit = round((messages - self._messages) / (now - self._instant), 1)
+            self._messages, self._instant = messages, now
+
+    def resume(self):
+        return {"depuis": self.depuis, "vus": len(self.vus), "pic": self.pic,
+                "debit": self.debit, "secteurs_nm": [round(s, 1) for s in self.secteurs]}
+
+
+def analyser(octets):
+    """Lit un aircraft.json et renvoie (now, avions bruts, total de messages)."""
+    donnees = json.loads(octets, parse_constant=lambda _: None)
+    if not isinstance(donnees, dict) or not isinstance(donnees.get("aircraft"), list):
+        raise ValueError("ce n'est pas un aircraft.json (liste « aircraft » absente)")
+    return nombre(donnees.get("now")), donnees["aircraft"], nombre(donnees.get("messages"))
+
+
+class SourceHTTP:
+    """Interroge un aircraft.json en boucle et se reconnecte seule."""
+
+    def __init__(self, nom, url, intervalle):
+        self.nom, self.url, self.intervalle = nom, url, intervalle
+        self._verrou = threading.Lock()
+        self._bruts, self._now, self._change_a = [], None, None
+        self._messages, self._recu_a = None, None
+        self._erreur = None
+        self.station = Station()
+        # Réseau local : on ignore un éventuel proxy du système.
+        self._ouvrir = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+
+    def demarrer(self):
+        threading.Thread(target=self._boucle, daemon=True).start()
+
+    def relever(self):
+        with self._ouvrir(self.url, timeout=DELAI_RESEAU_S) as reponse:
+            octets = reponse.read(TAILLE_MAX + 1)
+        if len(octets) > TAILLE_MAX:
+            raise ValueError("réponse trop volumineuse")
+        now, bruts, messages = analyser(octets)
+        with self._verrou:
+            # On compare « now » à sa valeur précédente, jamais à notre horloge :
+            # celles du Pi et de la VM peuvent être décalées.
+            if self._change_a is None or now is None or now != self._now:
+                self._change_a = time.monotonic()
+            if self._recu_a is None or messages is None or messages != self._messages:
+                self._recu_a = time.monotonic()
+            self._messages = messages
+            self._now, self._bruts, self._erreur = now, bruts, None
+            self.station.noter(bruts, messages, now)
+
+    def _boucle(self):
+        echecs = 0
+        while True:
+            try:
+                self.relever()
+                if echecs:
+                    print(f"source {self.nom} : reconnectée", flush=True)
+                echecs = 0
+            except Exception as e:  # une source en panne ne doit jamais arrêter la boucle
+                echecs += 1
+                with self._verrou:
+                    self._erreur = str(e) or type(e).__name__
+                if echecs == 1:
+                    print(f"source {self.nom} : {self._erreur}", file=sys.stderr, flush=True)
+            time.sleep(min(self.intervalle * 2 ** min(echecs, 6), max(ATTENTE_MAX_S, self.intervalle))
+                       if echecs else self.intervalle)
+
+    def lire(self):
+        with self._verrou:
+            bruts, erreur, change_a = self._bruts, self._erreur, self._change_a
+            aucun = self._messages == 0
+            silence = time.monotonic() - self._recu_a if self._recu_a is not None else 0
+        retard = time.monotonic() - change_a if change_a is not None else None
+        if erreur:
+            etat = "coupee"
+        elif change_a is None:
+            etat = "connexion"
+        elif retard > FIGE_APRES_S:
+            etat, erreur = "figee", "la source répond mais ses données ne changent plus"
+        elif silence > MUET_APRES_S:
+            etat, erreur = "muette", "aucun message reçu"
+        elif aucun:  # le décodeur tourne, mais n'a encore rien reçu de sa source
+            etat = "connexion"
+        else:
+            etat = "connectee"
+        avions = [a for a in (normaliser(b, self.nom, retard or 0) for b in bruts) if a]
+        return {"nom": self.nom, "etat": etat, "erreur": erreur,
+                "age_s": None if retard is None else round(retard, 1)}, avions
+
+
+class SourceDemo:
+    """Rejoue un fichier enregistré : les âges restent ceux du fichier."""
+
+    nom = "locale"
+
+    def __init__(self, chemin):
+        _, self._bruts, _ = analyser(Path(chemin).read_bytes())
+        self.station = Station()
+        self.station.noter(self._bruts)
+
+    def demarrer(self):
+        pass
+
+    def lire(self):
+        avions = [a for a in (normaliser(b, self.nom) for b in self._bruts) if a]
+        return {"nom": self.nom, "etat": "demo", "erreur": None, "age_s": None}, avions
+
+
+def completer(avion, autre):
+    """Garde les données prioritaires, et ne prend dans l'autre source que ce qui manque."""
+    avion["aussi"] = avion.get("aussi", []) + [autre["source"]]
+    if autre["position_recente"] and not avion["position_recente"]:
+        for cle in ("lat", "lon", "position_age_s", "position_recente", "distance_nm"):
+            avion[cle] = autre[cle]
+        avion["position_source"] = autre["source"]
+    for cle in ("indicatif", "immat", "type", "modele", "altitude_ft", "vitesse_kt", "cap",
+                "vario_ft_min", "squawk"):
+        if avion[cle] is None and not (cle == "altitude_ft" and avion["au_sol"]):
+            avion[cle] = autre[cle]
+
+
+def fusionner(sources):
+    """Un avion par code hex ; les sources sont données par priorité décroissante."""
+    etats, avions = [], {}
+    for source in sources:
+        etat, liste = source.lire()
+        etats.append(etat)
+        for avion in liste:
+            connu = avions.get(avion["hex"])
+            if connu is None:
+                avions[avion["hex"]] = avion
+            else:
+                completer(connu, avion)
+    return {"sources": etats, "avions": list(avions.values())}
+
+
+class Fiches:
+    """Compagnie, année, propriétaire et trajet d'un avion, cherchés seulement à la demande.
+
+    La base (650 000 avions, triée par code hex) reste sur le disque : on y cherche par dichotomie.
+    """
+
+    def __init__(self, dossier, url_trajets=None):
+        self.base = Path(dossier) / "aircraft.csv"
+        self.url_trajets = url_trajets
+        try:
+            octets = (Path(dossier) / "operators.js").read_bytes()
+            self.compagnies = json.loads(gzip.decompress(octets) if octets[:2] == b"\x1f\x8b" else octets)
+        except (OSError, ValueError):
+            self.compagnies = {}
+        self._trajets = {}
+
+    def chercher(self, code):
+        code = code.upper().encode()
+        try:
+            with open(self.base, "rb") as f:
+                bas, haut = 0, f.seek(0, 2)
+                while bas < haut:
+                    milieu = (bas + haut) // 2
+                    f.seek(milieu)
+                    if milieu:
+                        f.readline()
+                    ligne = f.readline()
+                    if not ligne or ligne[:6] >= code:
+                        haut = milieu
+                    else:
+                        bas = milieu + 1
+                f.seek(bas)
+                if bas:
+                    f.readline()
+                ligne = f.readline()
+        except OSError:
+            return {}
+        if ligne[:6] != code:
+            return {}
+        c = (ligne.decode("utf-8", "replace").rstrip("\r\n").split(";") + [""] * 7)[:7]
+        return {"immat": c[1] or None, "type": c[2] or None, "militaire": c[3][:1] == "1",
+                "modele": c[4] or None, "annee": c[5] or None, "proprietaire": c[6] or None}
+
+    def trajet(self, indicatif, lat, lon):
+        if not self.url_trajets or not indicatif or lat is None:
+            return None
+        connu = self._trajets.get(indicatif)
+        if connu and connu[0] > time.monotonic():
+            return connu[1]
+        trajet, duree = None, 6 * 3600
+        try:
+            corps = json.dumps({"planes": [{"callsign": indicatif, "lat": lat, "lng": lon}]}).encode()
+            requete = urllib.request.Request(self.url_trajets, corps, {
+                "Content-Type": "application/json; charset=utf-8", "User-Agent": "radar-adsb"})
+            with urllib.request.urlopen(requete, timeout=DELAI_RESEAU_S) as r:
+                reponse = json.loads(r.read(200_000))
+            aeroports = [{"code": texte(a.get("iata")) or texte(a.get("icao")), "ville": texte(a.get("location"))}
+                         for a in reponse[0].get("_airports") or []]
+            if len(aeroports) >= 2 and reponse[0].get("plausible") is not False:
+                trajet = aeroports
+        except Exception:  # service extérieur facultatif : la fiche s'affiche sans lui
+            duree = 300
+        if len(self._trajets) > 2000:
+            self._trajets.clear()
+        self._trajets[indicatif] = (time.monotonic() + duree, trajet)
+        return trajet
+
+    def identite(self, avion):
+        indicatif = avion["indicatif"] or ""
+        compagnie = self.compagnies.get(indicatif[:3]) if re.match(r"^[A-Z]{3}\d", indicatif) else None
+        return {**self.chercher(avion["hex"]),
+                "compagnie": compagnie["n"] if compagnie else None,
+                "radio": (compagnie.get("r") or None) if compagnie else None}
+
+    def fiche(self, avion):
+        return {**self.identite(avion), "trajet": self.trajet(avion["indicatif"], avion["lat"], avion["lon"])}
+
+
+def memoire_mo():
+    try:
+        lignes = Path("/proc/self/status").read_text().splitlines()
+        return round(next(int(x.split()[1]) for x in lignes if x.startswith("VmRSS")) / 1024)
+    except (OSError, StopIteration, ValueError):
+        return None
+
+
+DEMARRAGE = time.monotonic()
+
+
+def etat_station(sources):
+    lignes = []
+    for source in sources:
+        etat, avions = source.lire()
+        lignes.append({**etat, **source.station.resume(), "avions": len(avions),
+                       "positions": sum(a["position_recente"] for a in avions)})
+    return {"sources": lignes, "memoire_mo": memoire_mo(), "marche_s": round(time.monotonic() - DEMARRAGE)}
+
+
+def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
+    contenus = {url: ((RACINE / chemin).read_bytes(), mime)
+                for url, (chemin, mime) in FICHIERS.items()}
+
+    class Requete(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        timeout = 20
+
+        def do_GET(self):
+            chemin = self.path.split("?", 1)[0]
+            if chemin == "/api/avions":
+                self._json(fusionner(sources))
+            elif chemin == "/api/station":
+                self._json(etat_station(sources))
+            elif chemin.startswith("/api/fiche/"):
+                code = chemin[len("/api/fiche/"):].lower()
+                avion = next((a for a in fusionner(sources)["avions"] if a["hex"] == code), None)
+                note = carnet.avion(code) if carnet and HEX_VALIDE.match(code) else None
+                if avion is None and note:  # avion déjà parti, consulté depuis le carnet ou le replay
+                    avion = {"hex": code, "indicatif": note["indicatif"], "lat": None, "lon": None}
+                if avion and fiches:
+                    self._json({**fiches.fiche(avion), "carnet": note})
+                else:
+                    self._introuvable()
+            elif carnet and chemin == "/api/carnet":
+                self._json(carnet.avions())
+            elif carnet and chemin == "/api/records":
+                self._json(carnet.tableau())
+            elif carnet and chemin == "/api/replay":
+                self._json(carnet.resume_replay())
+            elif carnet and re.fullmatch(r"/api/replay/\d{9,11}", chemin):
+                self._repondre(200, carnet.heure_replay(int(chemin[12:])), "application/json; charset=utf-8")
+            elif carnet and chemin == "/api/aeroport":
+                self._json(carnet.mouvements(time.time()))
+            elif chemin == "/api/config":
+                self._json(carte)
+            elif chemin in contenus:
+                self._repondre(200, *contenus[chemin])
+            else:
+                self._introuvable()
+
+        def _introuvable(self):
+            self._repondre(404, b"Introuvable", "text/plain; charset=utf-8")
+
+        def _json(self, objet):
+            corps = json.dumps(objet, ensure_ascii=False, separators=(",", ":")).encode()
+            self._repondre(200, corps, "application/json; charset=utf-8")
+
+        def _repondre(self, code, corps, mime):
+            compresse = len(corps) > 2000 and "gzip" in self.headers.get("Accept-Encoding", "")
+            if compresse:
+                corps = gzip.compress(corps, 1)
+            self.send_response(code)
+            if compresse:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(corps)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(corps)
+
+        def log_message(self, *_):
+            pass
+
+    serveur = ThreadingHTTPServer((adresse, port), Requete)
+    serveur.daemon_threads = True
+    return serveur
+
+
+def lire_config(chemin):
+    config = json.loads(Path(chemin).read_text(encoding="utf-8"))
+    port = config.get("ecoute_port")
+    if not config.get("ecoute_adresse"):
+        raise ValueError("« ecoute_adresse » n'est pas renseignée")
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+        raise ValueError("« ecoute_port » doit être un nombre entre 1 et 65535")
+    centre = config.get("carte", {}).get("centre")
+    if centre is not None and position(dict(zip(("lat", "lon"), centre))) is None:
+        raise ValueError("« carte.centre » doit être de la forme [latitude, longitude]")
+    for cle in ("source_locale", "source_agregee"):
+        source = config.get(cle) or {}
+        if (nombre(source.get("intervalle_s", 2)) or 0) < 0.5:
+            raise ValueError(f"« {cle}.intervalle_s » doit valoir au moins 0.5")
+        url = source.get("url")
+        if url and not str(url).startswith(("http://", "https://", "file:///")):
+            raise ValueError(f"« {cle}.url » doit commencer par http:// ou file:///")
+    return config
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--config", required=True)
+    p.add_argument("--demo", metavar="FICHIER", help="rejoue un aircraft.json enregistré, sans le Pi")
+    args = p.parse_args()
+    try:
+        config = lire_config(args.config)
+        locale = config.get("source_locale") or {}
+        if args.demo:
+            sources = [SourceDemo(args.demo)]
+        else:
+            # L'ordre donne la priorité : le local d'abord.
+            agregee = config.get("source_agregee") or {}
+            sources = [SourceHTTP(nom, s["url"], s.get("intervalle_s", 2))
+                       for nom, s in (("locale", locale), (agregee.get("nom") or "agrégée", agregee))
+                       if s.get("url")]
+        fiches = Fiches(config.get("dossier_bases") or RACINE, config.get("trajets_url"))
+        carnet = None
+        if config.get("dossier_donnees") and locale.get("url") and not args.demo:
+            carnet = Carnet(Path(config["dossier_donnees"]) / "carnet.db", sources, fusionner, fiches,
+                            config.get("aeroport"), config.get("replay_jours", 7))
+        serveur = creer_serveur(config["ecoute_adresse"], config["ecoute_port"],
+                                sources, config.get("carte", {}), fiches, carnet)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as e:
+        sys.exit(f"Démarrage impossible : {e}")
+    for source in sources:
+        source.demarrer()
+    if carnet:
+        carnet.demarrer()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    print(f"Radar ADS-B à l'écoute sur {config['ecoute_adresse']}:{config['ecoute_port']}", flush=True)
+    try:
+        serveur.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if carnet:
+            carnet.ecrire(time.time())
+
+
+if __name__ == "__main__":
+    main()

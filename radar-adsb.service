@@ -1,0 +1,21 @@
+[Unit]
+Description=Radar ADS-B
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 /opt/radar-adsb/serveur.py --config /etc/radar-adsb/config.json
+Restart=always
+RestartSec=5
+User=radar-adsb
+Environment=TZ=Europe/Paris
+StateDirectory=radar-adsb
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+MemoryMax=150M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+#!/bin/bash
+# Fabrique l'installateur en un seul fichier : paquet.sh SORTIE
+set -euo pipefail
+cd "$(dirname "$0")"
+{
+  cat <<'T'
+#!/bin/bash
+# Radar ADS-B : installateur en un seul fichier. Usage : sudo bash installer-radar-adsb.sh
+set -euo pipefail
+D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+sed '1,/^__ARCHIVE__$/d' "$0" | base64 -d | tar xz -C "$D"
+bash "$D/installer.sh"
+exit
+__ARCHIVE__
+T
+  tar cz --owner=0 --group=0 --exclude=__pycache__ serveur.py carnet.py configurer.py config.exemple.json installer.sh \
+    radar-adsb.service radar-readsb.service web | base64
+} > "$1"

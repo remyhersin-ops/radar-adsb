@@ -1,0 +1,23 @@
+[Unit]
+Description=Radar ADS-B, décodeur du flux agrégé
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=radar-adsb
+EnvironmentFile=/etc/radar-adsb/readsb.env
+# 1090 UK n'accepte que les adresses de ses contributeurs : on reste en IPv4, celle de la box.
+Environment=RES_OPTIONS=no-aaaa
+RuntimeDirectory=radar-readsb
+ExecStart=/opt/radar-adsb/readsb --net --net-only --quiet --net-connector=${BEAST} --net-connector-delay=15 --write-json=/run/radar-readsb --write-json-every=2 --lat=${LAT} --lon=${LON} --max-range=600 --db-file=/opt/radar-adsb/aircraft.csv.gz --db-file-lt
+Restart=always
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target

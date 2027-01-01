@@ -1,0 +1,31 @@
+{
+  "ecoute_adresse": null,
+  "ecoute_port": null,
+  "source_locale": {
+    "url": null,
+    "intervalle_s": 2
+  },
+  "source_agregee": {
+    "nom": "1090 UK",
+    "url": "file:///run/radar-readsb/aircraft.json",
+    "beast": "adsb.1090mhz.uk:30005",
+    "intervalle_s": 3
+  },
+  "dossier_bases": "/opt/radar-adsb",
+  "trajets_url": "https://adsb.im/api/0/routeset",
+  "dossier_donnees": "/var/lib/radar-adsb",
+  "replay_jours": 7,
+  "aeroport": {
+    "nom": "Lille-Lesquin",
+    "oaci": "LFQQ",
+    "altitude_ft": 157,
+    "pistes": [
+      [{"nom": "08", "seuil": [50.56290, 3.08301]}, {"nom": "26", "seuil": [50.56850, 3.12223]}],
+      [{"nom": "01", "seuil": [50.56010, 3.08546]}, {"nom": "19", "seuil": [50.57380, 3.09114]}]
+    ]
+  },
+  "carte": {
+    "centre": null,
+    "portee_km": 100
+  }
+}
