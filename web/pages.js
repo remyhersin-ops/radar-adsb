@@ -198,7 +198,7 @@ const PageCarnet = (() => {
       && (!q || [a.immat, a.type, a.modele, a.compagnie, a.indicatif, a.hex].join(" ").toLowerCase().includes(q)));
     l.sort((a, b) => tri === "km_min" ? (a.km_min ?? 1e9) - (b.km_min ?? 1e9) : b[tri] - a[tri]);
     g.replaceChildren(...l.slice(0, limite).map((a) => cartePhoto(a, a.immat || a.hex.toUpperCase(), [a.type, a.compagnie].filter(Boolean).join(" · ") || "Appareil inconnu",
-      a.premiere >= aujourdhui() ? "Première fois" : "", a.passages > 1 ? `${nf(a.passages)} passages` : "")));
+      a.premiere >= aujourdhui() ? "Nouveau" : "", a.passages > 1 ? `vu ${nf(a.passages)} fois` : "")));
     $("c-plus").hidden = l.length <= limite;
     if (!l.length) vide(g, avions.length ? "Aucun avion ne correspond." : "Le carnet se remplit dès que l’antenne locale reçoit des avions.");
   }

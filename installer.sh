@@ -57,7 +57,7 @@ fi
 echo "== 4/4 Application et démarrage automatique"
 id radar-adsb >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin radar-adsb
 rm -rf "$DEST/web"
-cp -r serveur.py carnet.py web "$DEST/"
+cp -r serveur.py carnet.py recompter.py web "$DEST/"
 chmod -R u=rwX,go=rX "$DEST"
 chmod 755 "$DEST/readsb"
 install -m 644 radar-adsb.service radar-readsb.service /etc/systemd/system/

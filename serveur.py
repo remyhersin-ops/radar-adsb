@@ -336,7 +336,7 @@ class Fiches:
             self.compagnies = {}
         for c in self.compagnies.values():
             if isinstance(c, dict) and isinstance(c.get("n"), str):
-                c["n"] = re.sub(r"\bUk\b", "UK", c["n"])
+                c["n"] = re.sub(r"\b(Uk|Us|Usa)\b", lambda m: m[0].upper(), c["n"])
         self.rares = self._lire_rares(Path(dossier) / "rares.csv")
         self._trajets = {}
 
