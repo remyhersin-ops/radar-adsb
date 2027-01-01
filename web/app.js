@@ -21,7 +21,7 @@ appliquerTheme(document.documentElement.dataset.theme || "");
 
 let tri = { cle: "km", sens: 1 }, suivi = false, page = "carte";
 let auto = true;
-let carte, centre = null, portee = 100, choisi = null, tous = [], lieux = [], anneaux, cercles = true;
+let carte, centre = null, portee = 100, choisi = null, tous = [], lieux = [], anneaux, cercles = true, cadree = true;
 const marqueurs = new Map();
 const lignes = new Map();
 
@@ -61,7 +61,11 @@ const FILTRES = {
   sol: (a) => a.au_sol,
   urgence,
 };
+/* La portée choisie masque ce qui est plus loin. Sans position, seul ce que l'antenne locale reçoit est gardé. */
+const limite = () => $("portee").value === "tout" ? Infinity : portee;
+const aPortee = (a) => a.km === null ? a.source === "locale" || limite() === Infinity : a.km <= limite();
 function garde(a) {
+  if (a.hex !== choisi && !aPortee(a)) return false;
   const f = $("filtre").value;
   if (f.startsWith("source:")) { if (![a.source, ...(a.aussi || [])].includes(f.slice(7))) return false; }
   else if (!(FILTRES[f] ? FILTRES[f](a) : a.classe === f)) return false;
@@ -151,23 +155,19 @@ function placerEtiquettes() {
 const PORTEES = [10, 20, 40, 75, 100, 150, 200, 300, 500];
 function cadrer(km) {
   portee = km;
-  if (!centre) return;
-  // La portée est la distance entre le centre et le bord le plus proche.
-  carte.fitBounds(L.latLng(centre).toBounds(km * 2000), { animate: false });
-  majPortee(km);
-}
-function majPortee(exacte) {
-  const s = $("portee");
-  s.querySelector("[value=libre]")?.remove();
-  if (exacte) s.value = exacte;
-  else {
-    const t = carte.getSize(), c = carte.getCenter();
-    const pas = carte.distance(c, carte.containerPointToLatLng([t.x / 2 + 100, t.y / 2])) / 100;
-    s.add(new Option(`${nf(Math.round(pas * Math.min(t.x, t.y) / 2000))} km`, "libre"));
-    s.value = "libre";
+  if (centre) {
+    // La portée est la distance entre le centre et le bord le plus proche.
+    carte.fitBounds(L.latLng(centre).toBounds(km * 2000), { animate: false });
+    cadree = true;
   }
   dessinerCercles();
   placerLieux();
+}
+function choisirPortee(v) {
+  cadrer(v === "tout" ? PORTEES.at(-1) : +v);
+  const a = tous.find((x) => x.hex === choisi);
+  if (a && !aPortee(a)) { choisi = null; auto = true; }
+  afficher();
 }
 /* Les noms de lieux qui se chevauchent sont masqués, les grandes villes passent d'abord. */
 function placerLieux() {
@@ -349,7 +349,7 @@ function fiche() {
 /* Bandeau : les dix avions positionnés les plus proches, en photo */
 const cartes = new Map();
 function bandeau() {
-  const proches = tous.filter((a) => a.position_recente).slice(0, 10);
+  const proches = tous.filter((a) => a.position_recente && aPortee(a)).slice(0, 10);
   const hexs = new Set(proches.map((a) => a.hex));
   for (const [hex, li] of cartes) if (!hexs.has(hex)) { li.remove(); cartes.delete(hex); }
   proches.forEach((a, i) => {
@@ -627,6 +627,8 @@ async function demarrer() {
   portee = c.portee_km || 100;
   if (!PORTEES.includes(portee)) PORTEES.push(portee);
   for (const p of PORTEES.sort((a, b) => a - b)) $("portee").add(new Option(`${p} km`, p));
+  $("portee").add(new Option("Sans limite", "tout"));
+  $("portee").value = portee;
   for (const k in Avions.noms) $("types").append(new Option(Avions.noms[k], k));
   $("silhouettes").innerHTML = Object.entries(Avions.noms).map(([k, n]) => `<li>${Avions.silhouette(k)}${n}</li>`).join("");
   // Sur grand écran la liste est ouverte, comme dans Flight Control.
@@ -640,10 +642,12 @@ async function demarrer() {
   anneaux = L.layerGroup().addTo(carte);
   cadrer(portee);
   let taille;
-  new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); if ($("portee").value !== "libre") cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
-  carte.on("zoomend", () => { majPortee(); });
+  new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
+  // Un zoom ou un déplacement à la main change la vue, pas la portée choisie.
+  carte.on("zoomstart dragstart", () => { cadree = false; });
+  carte.on("zoomend", placerLieux);
   carte.on("moveend", () => dessinerCarte());
-  $("portee").onchange = (e) => { if (e.target.value !== "libre") cadrer(+e.target.value); };
+  $("portee").onchange = (e) => choisirPortee(e.target.value);
   $("vecteurs").onchange = $("filtre").onchange = $("couleurs").onchange = $("recherche").oninput = afficher;
   $("plus").onclick = () => carte.zoomIn();
   $("moins").onclick = () => carte.zoomOut();
