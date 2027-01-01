@@ -4,7 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Radar ADS-B</title>
-<link rel="icon" href="data:,">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Radar">
+<link rel="icon" type="image/png" href="/icone.png">
+<link rel="apple-touch-icon" href="/icone.png">
+<link rel="manifest" href="/app.webmanifest">
 <link rel="stylesheet" href="/vendor/leaflet.css">
 <link rel="stylesheet" href="/style.css">
 <script>
@@ -14,7 +19,7 @@
 <body>
 <header>
   <div class="marque"><p class="surtitre">Espace aérien, ADS-B</p><h1>Radar<span>.</span></h1></div>
-  <nav aria-label="Pages"><button type="button" id="o-carte" aria-pressed="true">Carte</button><button type="button" id="o-replay" aria-pressed="false">Replay</button><button type="button" id="o-carnet" aria-pressed="false">Carnet</button><button type="button" id="o-aeroport" aria-pressed="false">Lesquin</button><button type="button" id="o-station" aria-pressed="false">Station</button></nav>
+  <nav aria-label="Pages"><button type="button" id="o-carte" aria-pressed="true">Carte</button><button type="button" id="o-replay" aria-pressed="false">Replay</button><button type="button" id="o-carnet" aria-pressed="false">Carnet</button><button type="button" id="o-aeroport" aria-pressed="false">Lesquin</button><button type="button" id="o-journal" aria-pressed="false">Journal</button><button type="button" id="o-station" aria-pressed="false">Station</button></nav>
   <div class="stats">
     <div><strong id="s-total">–</strong><span>Appareils</span></div>
     <div><strong id="s-proche">–</strong><span>Plus proche</span></div>
@@ -114,6 +119,13 @@
   <p id="c-filtre" hidden><span></span><button type="button">Tout afficher</button></p>
   <ul id="c-grille" class="grille"></ul>
   <button type="button" id="c-plus" hidden>Afficher la suite</button>
+</main>
+<main id="p-journal" class="page" hidden>
+  <div class="barre"><div class="segments" id="j-filtres" role="group" aria-label="Genre">
+    <button type="button" data-genre="" aria-pressed="true">Tout</button><button type="button" data-genre="urgence" aria-pressed="false">Urgences</button><button type="button" data-genre="militaire" aria-pressed="false">Militaires</button><button type="button" data-genre="rare" aria-pressed="false">Rares</button>
+  </div></div>
+  <div id="j-jours"></div>
+  <p id="j-note"></p>
 </main>
 <main id="p-aeroport" class="page" hidden>
   <section class="panneau aero"><div id="a-rose"></div><div><h2 id="a-nom"></h2><p id="a-piste"></p><dl class="mesures" id="a-meteo"></dl><p id="a-metar"></p></div></section>

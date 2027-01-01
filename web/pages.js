@@ -352,3 +352,56 @@ async function pageAeroport() {
     if (!l.length) vide(z, "Aucun mouvement capté sur 24 h.");
   }
 }
+
+/* Journal : avions rares, militaires et codes d'urgence. Une trace, sans notification. */
+const CATEGORIES = {
+  "Flying Doctors": "Ambulance aérienne", "Police Forces": "Police", "UK National Police Air Service": "Police britannique", Historic: "Avion historique",
+  Coastguard: "Garde-côtes", "Aerial Firefighter": "Bombardier d’eau", "Fire Fighting": "Bombardier d’eau", Governments: "Avion gouvernemental",
+  "Dictator Alert": "Avion gouvernemental", "Head of State": "Chef d’État", "Royal Aircraft": "Avion royal", "Aerobatic Teams": "Patrouille acrobatique",
+  "Jump Johnny Jump": "Parachutisme", "Perfectly Serviceable Aircraft": "Parachutisme", "Ptolemy would be proud": "Cartographie aérienne",
+  "Hired Gun": "Prestataire de défense", UAV: "Drone", Oxcart: "Surveillance", Quango: "Organisation internationale", "Gas Bags": "Ballon ou dirigeable",
+  Bizjets: "Jet d’affaires", "Special Forces": "Forces spéciales", USAF: "US Air Force", "Other Air Forces": "Armée de l’air", "Toy Soldiers": "Armée de terre",
+  "United States Navy": "US Navy", "United States Marine Corps": "US Marines", RAF: "Royal Air Force", "Army Air Corps": "Armée britannique",
+  "Royal Navy Fleet Air Arm": "Royal Navy", "Other Navies": "Marine", Gunship: "Hélicoptère ou avion d’attaque",
+};
+let suiteJournal, genreJournal = "", evenements = [];
+const urgent = (e) => e.genre in URGENCES;
+function afficherJournal() {
+  for (const b of document.querySelectorAll("[data-genre]")) b.setAttribute("aria-pressed", b.dataset.genre === genreJournal);
+  const l = evenements.filter((e) => !genreJournal || (genreJournal === "urgence" ? urgent(e) : e.genre === genreJournal));
+  const jours = new Map();
+  for (const e of l) { const j = minuit(e.debut); if (!jours.has(j)) jours.set(j, []); jours.get(j).push(e); }
+  $("j-jours").replaceChildren(...[...jours].map(([j, x]) => {
+    const s = document.createElement("section");
+    s.className = "panneau vols";
+    const h = ajouter(s, "h2", new Date(j * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) + " ");
+    ajouter(h, "span", String(x.length));
+    const ul = ajouter(s, "ul");
+    for (const e of x) {
+      const b = ajouter(ajouter(ul, "li"), "button");
+      b.type = "button";
+      ajouter(b, "time", heureDe(e.debut));
+      const c = ajouter(b, "span"), t = ajouter(c, "b");
+      t.innerHTML = Avions.drapeau(Avions.pays(e));
+      ajouter(t, "span", e.indicatif || e.immat || e.hex.toUpperCase());
+      ajouter(c, "small", [e.modele || e.type, e.exploitant, urgent(e) ? URGENCES[e.genre] : CATEGORIES[e.categorie]].filter(Boolean).join(" · ") || "Appareil inconnu");
+      ajouter(c, "small", [e.km_min === null ? "" : `au plus près ${nf(e.km_min, " km")}`, e.altitude === null ? "" : nf(e.altitude, " ft"), e.fin - e.debut >= 60 ? `suivi ${Math.round((e.fin - e.debut) / 60)} min` : "", e.source === "locale" ? "" : `via ${e.source}`].filter(Boolean).join(" · "));
+      ajouter(b, "em", urgent(e) ? e.genre : e.genre === "rare" ? "Rare" : "Militaire", urgent(e) ? "urgence" : e.genre);
+      b.onclick = () => detail_(e.hex);
+    }
+    return s;
+  }));
+  if (!l.length) ajouter($("j-jours"), "p", evenements.length ? "Rien de ce genre pour l’instant." : "Rien à signaler pour l’instant. Les avions rares, les militaires et les codes d’urgence s’inscriront ici.", "vide");
+}
+for (const b of document.querySelectorAll("[data-genre]")) b.onclick = () => { genreJournal = b.dataset.genre; afficherJournal(); };
+async function pageJournal() {
+  clearTimeout(suiteJournal);
+  if (page !== "journal") return;
+  suiteJournal = setTimeout(pageJournal, 30000);
+  if (document.hidden) return;
+  let d;
+  try { d = await lireJSON("/api/journal"); } catch { $("j-note").textContent = "Journal indisponible."; return; }
+  evenements = d.evenements;
+  $("j-note").textContent = "Militaires et avions rares captés par ton antenne, codes 7500, 7600 et 7700 de toutes les sources. Conservé un an. Liste des avions rares : plane-alert-db.";
+  afficherJournal();
+}

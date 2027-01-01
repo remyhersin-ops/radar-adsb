@@ -39,7 +39,7 @@ nav { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; bac
 nav button { min-height: 36px; padding: 0 14px; border-color: transparent; font-weight: 600; color: var(--doux); }
 nav button[aria-pressed="true"] { background: var(--choix); color: var(--accent); }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-body[data-page="carnet"] .stats, body[data-page="aeroport"] .stats, body[data-page="station"] .stats { visibility: hidden; }
+body[data-page="carnet"] .stats, body[data-page="aeroport"] .stats, body[data-page="journal"] .stats, body[data-page="station"] .stats { visibility: hidden; }
 body[data-page="replay"] .altitudes, body[data-page="replay"] .bandeau { display: none; }
 .stats div { background: var(--panneau); border: 1px solid var(--trait); border-radius: 13px; padding: 8px 12px; min-width: 0; }
 .stats strong { display: block; font-size: 23px; line-height: 1.2; letter-spacing: -.6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -239,7 +239,7 @@ aside { grid-auto-rows: max-content; }
 @media (min-width: 600px) and (max-width: 899px) { .zone { height: clamp(330px, 52dvh, 680px); } }
 
 /* Pages Replay, Carnet, Lesquin, records */
-nav { grid-template-columns: repeat(5, auto); }
+nav { grid-template-columns: repeat(6, auto); }
 .page { align-content: start; }
 #etat[data-etat="replay"] { color: var(--accent); }
 .vecteur.sillage, .sillage { fill: none; stroke: hsl(var(--h) 85% var(--l)); stroke-width: 2.5; stroke-opacity: .55; stroke-linecap: round; }
@@ -311,6 +311,8 @@ nav { grid-template-columns: repeat(5, auto); }
 #a-rose svg { display: block; width: 100%; } #a-rose text { font-size: 13px; font-weight: 700; text-anchor: middle; fill: var(--doux); }
 .fondrose { fill: var(--creux); stroke: var(--trait); } .grad { stroke: var(--doux); } .piste { stroke: var(--texte); stroke-width: 11; opacity: .85; } .axe { stroke: var(--panneau); stroke-width: 1.2; stroke-dasharray: 6 5; }
 #a-rose .active { fill: var(--accent); font-size: 17px; font-weight: 800; } .sens { fill: var(--accent); stroke: var(--panneau); stroke-width: 1.5; } .vent { fill: none; stroke: var(--attention); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+#j-jours { display: grid; gap: 12px; } #j-note { font-size: 12px; color: var(--doux); }
+.vols em.urgence { background: var(--urgence); color: #1c0308; } .vols em.rare { background: #ffcb52; color: #2b1a00; }
 .tableaux { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
 .vols h2 span { font-size: 13px; font-weight: 500; color: var(--doux); }
 .vols li + li { border-top: 1px solid var(--trait); }
@@ -323,7 +325,7 @@ nav { grid-template-columns: repeat(5, auto); }
 @media (min-width: 900px) and (max-width: 1290px) { .stats { display: none; } header { grid-template-columns: auto 1fr auto; } nav { justify-self: start; } }
 @media (max-width: 899px) {
   body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
-  nav { position: fixed; z-index: 1200; inset: auto 0 0; grid-template-columns: repeat(5, 1fr); gap: 2px; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 0; }
+  nav { position: fixed; z-index: 1200; inset: auto 0 0; grid-template-columns: repeat(6, 1fr); gap: 2px; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 0; }
   nav button { min-height: 46px; padding: 0 2px; font-size: 13px; }
   body[data-page]:not([data-page="carte"]) .stats { display: none; }
   .grille { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .grille.collection { grid-template-columns: 1fr; }

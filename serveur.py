@@ -4,6 +4,7 @@
 Bibliothèque standard uniquement : rien à compiler sur ARM64.
 """
 import argparse
+import csv
 import gzip
 import json
 import math
@@ -16,6 +17,7 @@ import time
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from carnet import Carnet
 
@@ -30,6 +32,8 @@ AVION_MAX_S = 60
 FIGE_APRES_S = 15
 # readsb écrit son fichier même quand il ne reçoit plus rien : on surveille aussi les messages.
 MUET_APRES_S = 60
+# Une autre source remplace une position locale quand elle est plus récente d'au moins ce délai.
+PLUS_FRAIS_S = 10
 
 FICHIERS = {
     "/": ("web/index.html", "text/html; charset=utf-8"),
@@ -40,6 +44,8 @@ FICHIERS = {
     "/types.js": ("web/types.js", "text/javascript; charset=utf-8"),
     "/instruments.js": ("web/instruments.js", "text/javascript; charset=utf-8"),
     "/fond.json": ("web/fond.json", "application/json; charset=utf-8"),
+    "/icone.png": ("web/icone.png", "image/png"),
+    "/app.webmanifest": ("web/app.webmanifest", "application/manifest+json"),
     "/style.css": ("web/style.css", "text/css; charset=utf-8"),
     "/vendor/leaflet.js": ("web/vendor/leaflet.js", "text/javascript; charset=utf-8"),
     "/vendor/leaflet.css": ("web/vendor/leaflet.css", "text/css; charset=utf-8"),
@@ -245,10 +251,21 @@ class SourceDemo:
 def completer(avion, autre):
     """Garde les données prioritaires, et ne prend dans l'autre source que ce qui manque."""
     avion["aussi"] = avion.get("aussi", []) + [autre["source"]]
-    if autre["position_recente"] and not avion["position_recente"]:
+    if autre["position_recente"] and (not avion["position_recente"]
+                                      or avion["position_age_s"] - autre["position_age_s"] > PLUS_FRAIS_S):
         for cle in ("lat", "lon", "position_age_s", "position_recente", "distance_nm"):
             avion[cle] = autre[cle]
         avion["position_source"] = autre["source"]
+    if avion["vu_s"] - autre["vu_s"] > PLUS_FRAIS_S:
+        # L'antenne n'entend plus l'avion : ses dernières mesures ne valent plus celles de l'autre source.
+        if autre["au_sol"] or autre["altitude_ft"] is not None:
+            avion["au_sol"], avion["altitude_ft"] = autre["au_sol"], autre["altitude_ft"]
+        for cle in ("vitesse_kt", "cap", "vario_ft_min", "squawk"):
+            if autre[cle] is not None:
+                avion[cle] = autre[cle]
+        avion["tech"] = {**{c: v for c, v in avion["tech"].items() if c in ("rssi", "messages")},
+                         **{c: v for c, v in autre["tech"].items() if c not in ("rssi", "messages")}}
+        avion["vu_s"] = autre["vu_s"]
     for cle in ("indicatif", "immat", "type", "modele", "altitude_ft", "vitesse_kt", "cap",
                 "vario_ft_min", "squawk"):
         if avion[cle] is None and not (cle == "altitude_ft" and avion["au_sol"]):
@@ -270,6 +287,39 @@ def fusionner(sources):
     return {"sources": etats, "avions": list(avions.values())}
 
 
+def eloignement_km(avion, centre):
+    if avion["distance_nm"] is not None:
+        return avion["distance_nm"] * 1.852
+    if not centre or not avion["position_recente"]:
+        return None
+    la, lb = math.radians(centre[0]), math.radians(avion["lat"])
+    h = (math.sin((lb - la) / 2) ** 2
+         + math.cos(la) * math.cos(lb) * math.sin(math.radians(avion["lon"] - centre[1]) / 2) ** 2)
+    return 12742 * math.asin(min(1, math.sqrt(h)))
+
+
+def alleger(trafic, centre, rayon, choisi):
+    """N'envoie que ce que l'écran montre : l'antenne locale, et les autres sources dans la portée choisie.
+
+    Les mesures techniques d'un avion du flux agrégé ne partent que s'il est sélectionné.
+    """
+    tous = trafic["avions"]
+    gardes = []
+    for a in tous:
+        if a["source"] != "locale" and a["hex"] != choisi:
+            km = eloignement_km(a, centre)
+            if rayon is not None and (km is None or km > rayon):
+                continue
+            a["tech"] = {}
+        gardes.append(a)
+    compte = {s["nom"]: 0 for s in trafic["sources"]}
+    for a in tous:
+        for nom in (a["source"], *a.get("aussi", ())):
+            compte[nom] = compte.get(nom, 0) + 1
+    return {"sources": [{**s, "avions": compte[s["nom"]]} for s in trafic["sources"]],
+            "total": len(tous), "avions": gardes}
+
+
 class Fiches:
     """Compagnie, année, propriétaire et trajet d'un avion, cherchés seulement à la demande.
 
@@ -284,7 +334,34 @@ class Fiches:
             self.compagnies = json.loads(gzip.decompress(octets) if octets[:2] == b"\x1f\x8b" else octets)
         except (OSError, ValueError):
             self.compagnies = {}
+        for c in self.compagnies.values():
+            if isinstance(c, dict) and isinstance(c.get("n"), str):
+                c["n"] = re.sub(r"\bUk\b", "UK", c["n"])
+        self.rares = self._lire_rares(Path(dossier) / "rares.csv")
         self._trajets = {}
+
+    @staticmethod
+    def _lire_rares(chemin):
+        """{hex: (militaire, catégorie)} de la liste communautaire plane-alert-db. Facultative."""
+        rares = {}
+        try:
+            with open(chemin, encoding="utf-8-sig", errors="replace", newline="") as f:
+                for x in csv.reader(f):
+                    # PIA : adresses volontairement anonymes, on ne les relie à personne.
+                    if len(x) >= 10 and HEX_VALIDE.match(x[0].lower()) and x[9] != "PIA":
+                        rares[x[0].lower()] = (x[5] == "Mil", sys.intern(x[9]))
+        except (OSError, csv.Error):
+            pass
+        return rares
+
+    def remarquable(self, code):
+        """("militaire" ou "rare", catégorie), ou None pour un avion ordinaire."""
+        militaire, categorie = self.rares.get(code, (False, None))
+        f = self.chercher(code)
+        # « Miscode » : codes hex mal programmés, que la base marque à tort comme militaires.
+        if militaire or (f.get("militaire") and not (f["proprietaire"] or "").startswith("Miscode")):
+            return "militaire", categorie
+        return ("rare", categorie) if categorie else None
 
     def chercher(self, code):
         code = code.upper().encode()
@@ -344,6 +421,11 @@ class Fiches:
                 "compagnie": compagnie["n"] if compagnie else None,
                 "radio": (compagnie.get("r") or None) if compagnie else None}
 
+    def trajet_connu(self, indicatif):
+        """Le trajet s'il a déjà été demandé, sans attendre le service extérieur."""
+        connu = self._trajets.get(indicatif)
+        return connu[1] if connu and connu[0] > time.monotonic() else None
+
     def fiche(self, avion):
         return {**self.identite(avion), "trajet": self.trajet(avion["indicatif"], avion["lat"], avion["lon"])}
 
@@ -368,6 +450,15 @@ def etat_station(sources):
     return {"sources": lignes, "memoire_mo": memoire_mo(), "marche_s": round(time.monotonic() - DEMARRAGE)}
 
 
+class Serveur(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # Un navigateur qui coupe la connexion n'est pas une erreur : rien dans le journal.
+        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            super().handle_error(request, client_address)
+
+
 def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
     contenus = {url: ((RACINE / chemin).read_bytes(), mime)
                 for url, (chemin, mime) in FICHIERS.items()}
@@ -377,23 +468,34 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
         timeout = 20
 
         def do_GET(self):
-            chemin = self.path.split("?", 1)[0]
+            chemin, _, suite = self.path.partition("?")
             if chemin == "/api/avions":
-                self._json(fusionner(sources))
+                demande = parse_qs(suite)
+                try:
+                    rayon = float(demande["rayon"][0])
+                except (KeyError, ValueError):
+                    rayon = None
+                self._json(alleger(fusionner(sources), carte.get("centre"), rayon, demande.get("choisi", [""])[0]))
             elif chemin == "/api/station":
                 self._json(etat_station(sources))
-            elif chemin.startswith("/api/fiche/"):
-                code = chemin[len("/api/fiche/"):].lower()
+            elif chemin.startswith(("/api/fiche/", "/api/trajet/")):
+                genre, code = chemin[5:].lower().split("/", 1)
                 avion = next((a for a in fusionner(sources)["avions"] if a["hex"] == code), None)
                 note = carnet.avion(code) if carnet and HEX_VALIDE.match(code) else None
-                if avion is None and note:  # avion déjà parti, consulté depuis le carnet ou le replay
-                    avion = {"hex": code, "indicatif": note["indicatif"], "lat": None, "lon": None}
-                if avion and fiches:
-                    self._json({**fiches.fiche(avion), "carnet": note})
+                if avion is None and fiches and (note or (HEX_VALIDE.match(code) and fiches.chercher(code))):
+                    # Avion déjà parti, consulté depuis le carnet, le journal ou le replay.
+                    avion = {"hex": code, "indicatif": note and note["indicatif"], "lat": None, "lon": None}
+                if avion and fiches and genre == "trajet":
+                    self._json({"trajet": fiches.trajet(avion["indicatif"], avion["lat"], avion["lon"])})
+                elif avion and fiches:
+                    # Le trajet vient d'un service extérieur parfois lent : la fiche ne l'attend pas.
+                    self._json({**fiches.identite(avion), "trajet": fiches.trajet_connu(avion["indicatif"]), "carnet": note})
                 else:
                     self._introuvable()
             elif carnet and chemin == "/api/carnet":
                 self._json(carnet.avions())
+            elif carnet and chemin == "/api/journal":
+                self._json(carnet.journal())
             elif carnet and chemin == "/api/records":
                 self._json(carnet.tableau())
             elif carnet and chemin == "/api/replay":
@@ -433,9 +535,7 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None):
         def log_message(self, *_):
             pass
 
-    serveur = ThreadingHTTPServer((adresse, port), Requete)
-    serveur.daemon_threads = True
-    return serveur
+    return Serveur((adresse, port), Requete)
 
 
 def lire_config(chemin):
