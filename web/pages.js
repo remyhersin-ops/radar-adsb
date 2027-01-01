@@ -261,14 +261,17 @@ async function detail_(hex, vol) {
   if (f.annee) v.push(["Construit en", f.annee]);
   v.push(["Type OACI", a.type || "–"], ["Hex", hex.toUpperCase()]);
   mesures(d.querySelector(".corps > dl"), v);
-  for (const [nomSite, u] of [["ADS-B Exchange", `https://globe.adsbexchange.com/?icao=${encodeURIComponent(hex)}`]].concat(a.immat ? [["Planespotters", `https://www.planespotters.net/search?q=${encodeURIComponent(a.immat)}`]].concat(vol ? [["Flightradar24", `https://www.flightradar24.com/data/aircraft/${encodeURIComponent(a.immat.toLowerCase())}`]] : []) : []))
-    Object.assign(ajouter(d.querySelector(".actions"), "a", nomSite), { href: u, target: "_blank", rel: "noreferrer" });
+  for (const [nomSite, u] of [["ADS-B Exchange", `https://globe.adsbexchange.com/?icao=${encodeURIComponent(hex)}`]].concat(a.immat ? [["Planespotters", `https://www.planespotters.net/search?q=${encodeURIComponent(a.immat)}`]].concat(vol ? [FR24(a.immat)] : []) : [], vol?.indicatif ? [siteDuVol(vol)] : []))
+    Object.assign(ajouter(d.querySelector(".corps > .actions"), "a", nomSite), { href: u, target: "_blank", rel: "noreferrer" });
   d.querySelector(".fermer").onclick = () => d.close();
   d.onclick = (e) => { if (e.target === d) d.close(); };
   if (!d.open) d.showModal();
   poserPhoto(h, a, () => h.isConnected);
 }
 
+/* La page du vol chez FlightAware, ou l'historique de l'avion chez Flightradar24 quand l'indicatif manque. */
+const FR24 = (immat) => ["Flightradar24", `https://www.flightradar24.com/data/aircraft/${encodeURIComponent(immat.toLowerCase())}`];
+const siteDuVol = (x) => x.indicatif ? ["FlightAware", `https://www.flightaware.com/live/flight/${encodeURIComponent(x.indicatif)}`] : x.immat ? FR24(x.immat) : null;
 function ficheVol(corps, x) {
   const z = document.createElement("section"), arrivee = x.sens === "arrivee";
   z.className = "vol";
@@ -276,7 +279,11 @@ function ficheVol(corps, x) {
     const tr = ajouter(z, "div", undefined, "trajet"), bout = (code, ville) => { const e = ajouter(tr, "div"); ajouter(e, "strong", code || "?"); ajouter(e, "span", ville || ""); };
     const ici = [x.ici, $("a-nom").textContent.replace(/ \(.*/, "")], la = [x.code, x.ville];
     bout(...(arrivee ? la : ici)); ajouter(tr, "i"); bout(...(arrivee ? ici : la));
-  } else ajouter(z, "p", SANS_TRAJET[x.trajet], "sansville");
+  } else {
+    ajouter(z, "p", SANS_TRAJET[x.trajet], "sansville");
+    const site = siteDuVol(x);
+    if (site) Object.assign(ajouter(ajouter(z, "div", undefined, "actions"), "a", `Chercher ${arrivee ? "la provenance" : "la destination"} sur ${site[0]}`, "principal"), { href: site[1], target: "_blank", rel: "noreferrer" });
+  }
   mesures(ajouter(z, "dl", undefined, "mesures"), [[arrivee ? "Atterrissage" : "Décollage", quand(x.t)], ["Piste", x.piste], ["Indicatif", x.indicatif || "Non reçu"]]);
   ajouter(z, "h3", "L’appareil");
   corps.prepend(z);

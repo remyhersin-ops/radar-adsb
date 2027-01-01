@@ -43,4 +43,4 @@ La page Station affiche la dernière sauvegarde réussie et permet d'en téléch
 
 ## Données
 
-Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : [adsbdb](https://www.adsbdb.com), puis adsb.im, interrogés à la demande et gardés en mémoire seulement. Météo : MET Norway. Silhouettes et cocardes : dessins originaux de ce dépôt, calculés depuis les dimensions des appareils. Fond de carte : Natural Earth. Carte : Leaflet.
+Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : [adsbdb](https://www.adsbdb.com), puis [hexdb](https://hexdb.io) (usage personnel), puis adsb.im, interrogés à la demande et gardés en mémoire seulement. Météo : MET Norway. Silhouettes et cocardes : dessins originaux de ce dépôt, calculés depuis les dimensions des appareils. Fond de carte : Natural Earth. Carte : Leaflet.

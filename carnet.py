@@ -203,10 +203,13 @@ class Carnet:
 
     def chercher_trajets(self, t, pause=0):
         lat, lon = self.aeroport.pistes[0]["seuil"]
-        for (indicatif,) in self._lire("SELECT indicatif FROM mouvements WHERE t>=? AND indicatif IS NOT NULL GROUP BY 1 ORDER BY MAX(t) DESC",
-                                       int(t) - 86400):
-            if not self.fiches.route_connue(indicatif)[1]:
-                self.fiches.chercher_route(indicatif, lat, lon)
+        oaci = self.aeroport.oaci
+        for indicatif, sens in self._lire("SELECT indicatif, sens FROM mouvements WHERE t>=? AND indicatif IS NOT NULL GROUP BY 1, 2 ORDER BY MAX(t) DESC",
+                                          int(t) - 86400):
+            def convient(route):
+                return self.fiches.etapes(route, sens, oaci)
+            if not self.fiches.route_connue(indicatif, convient)[1]:
+                self.fiches.chercher_route(indicatif, lat, lon, convient)
                 time.sleep(pause)
 
     def retrouver_indicatifs(self):
