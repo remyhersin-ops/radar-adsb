@@ -35,7 +35,7 @@ const Calques = (() => {
       couches.pluie = c.addTo(carte);
     }
     const age = Date.now() / 1000 - image.time;
-    return { texte: `Pluie à ${heure(image.time)}${age > 2400 ? ", image ancienne" : ""}`, echelle: ["#9fdcf5", "#0f7fc4", "#0b4a8a", "#f2d13c", "#e0562e"], bouts: ["faible", "forte"] };
+    return { texte: `Pluie à ${heure(image.time)}${age > 2400 ? ", image ancienne" : ""}`, echelle: ["#dccfa8", "#88ddee", "#0099cc", "#005588", "#ffee00", "#ff7700"], bouts: ["faible", "forte"] };
   }
 
   /* --- Couloirs --- */
@@ -190,7 +190,8 @@ const Calques = (() => {
     $("calques").classList.toggle("actif", n > 0);
   }
   function ouvrir(oui) { $("choix-calques").hidden = !oui; $("calques").setAttribute("aria-expanded", oui); }
-  function demarrer() {
+  function demarrer(avecEspaces) {
+    if (!avecEspaces) delete LISTE.espaces; // le fichier embarqué est vide
     ["pluie", "couloirs", "espaces", "brouillage", "portee"].forEach((k, i) => { const p = carte.createPane(k); p.style.zIndex = 300 + 10 * i; p.style.pointerEvents = "none"; });
     const gardes = (lire("calques") || "").split(","), u = $("choix-calques-liste");
     for (const [k, { nom: n, detail, choix: c }] of Object.entries(LISTE)) {

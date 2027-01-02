@@ -753,7 +753,7 @@ async function demarrer() {
   Repere.demarrer(c.adresse_sure);
   Recherche.demarrer();
   Favoris.charger();
-  Calques.demarrer();
+  Calques.demarrer(c.espaces);
   let taille;
   new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); Monde.borner(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
   // Un zoom ou un déplacement à la main change la vue, pas la portée choisie.

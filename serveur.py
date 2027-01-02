@@ -74,6 +74,8 @@ FICHIERS = {
 # La version la plus récente est en tête de la liste.
 VERSION = json.loads((RACINE / "web/versions.json").read_text(encoding="utf-8"))[0]["version"]
 
+ESPACES = (RACINE / "web/espaces.json").stat().st_size > 1000  # vide : le calque n'est pas proposé
+
 # Mesures techniques recopiées telles quelles quand l'avion les émet.
 TECHNIQUE = ("ias", "tas", "mach", "roll", "true_heading", "wd", "ws", "oat", "nav_altitude_mcp",
              "nav_altitude_fms", "nav_heading", "mag_heading", "track_rate", "nav_qnh", "alt_geom", "geom_rate", "rssi", "messages", "nac_p")
@@ -745,7 +747,7 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
             elif carnet and chemin == "/api/aeroport":
                 self._json(carnet.mouvements(time.time()))
             elif chemin == "/api/config":
-                self._json({**carte, "version": VERSION})
+                self._json({**carte, "version": VERSION, "espaces": ESPACES})
             elif chemin in contenus:
                 self._fichier(chemin)
             else:

@@ -26,7 +26,6 @@ La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pa
 - **Calques** (bouton sous les autres, à droite de la carte) :
   - *Pluie* : la dernière image de RainViewer, chargée par le navigateur. Usage personnel, zoom 7 au plus (agrandi ensuite).
   - *Couloirs* : les avions de l'antenne, comptés par cases de 2 km et trois étages d'altitude, sur 3 mois. Au premier démarrage, ils partent du replay.
-  - *Espaces aériens* : fichier embarqué, daté dans la légende. Non destiné à la navigation.
   - *Brouillage GPS* : comme [gpsjam.org](https://gpsjam.org/faq/), la part des avions dont la précision annoncée (NACp) est sous 7, par hexagone et sur 24 heures, à partir de 2 %. Un avion est retiré par tranche de 3 heures pour éviter les fausses zones.
   - *Portée* : le plus loin capté sur 30 jours, et le possible selon le relief (rayon radio de 4/3 de la Terre), vers 10 000, 20 000 et 35 000 ft. Le calcul se fait sur la machine : seules des dalles d'altitude de 100 km de côté sont téléchargées, une fois. La hauteur de l'antenne se règle dans la page Station (10 m par défaut).
 - **Favoris** : avions et compagnies choisis depuis une fiche. La liste est commune à tous les appareils.
