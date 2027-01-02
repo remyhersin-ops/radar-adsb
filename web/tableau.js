@@ -26,7 +26,7 @@ const Tableau = (() => {
     if (v.prevu && Math.abs(t - v.prevu) >= 300) { const s = ajouter(h, "s", heure(v.prevu, tz)); s.title = "Heure prévue"; }
     const c = ajouter(b, "span");
     ajouter(c, "small", v.ville || v.code || (v.sens === "depart" ? "Destination inconnue" : "Provenance inconnue"), "ville");
-    ajouter(c, "small", [v.numero || v.indicatif || (v.hors ? "Sans indicatif" : ""), v.compagnie].filter(Boolean).join(" · "));
+    ajouter(c, "small", [v.numero || v.indicatif || (v.capte ? "Sans indicatif" : ""), v.compagnie].filter(Boolean).join(" · "), "vol");
     ajouter(c, "small", [v.type, v.immat].filter(Boolean).join(" · "));
     if (v.retard_origine) ajouter(c, "small", `${duree(v.retard_origine * 60)} de retard au départ`);
     if (v.decolle && v.sens === "arrivee") ajouter(c, "small", `Décollé à ${heure(v.decolle, tz)}`);

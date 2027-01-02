@@ -28,6 +28,7 @@ SUIVIS = 10               # Home Assistant numérote les aéroports suivis : rie
 VIEUX_S = 3600            # au-delà, le tableau est signalé comme ancien
 PASSE_S = 3600            # un vol terminé reste affiché une heure
 CAPTES_S = 30
+OUBLI_S = 12 * 3600       # après une plus longue interruption, des vols ont pu être annoncés puis retirés sans être vus
 GARDE_S = 26 * 3600       # pour donner sa ville à un mouvement capté dans les dernières 24 h
 PROCHE_S = 2 * 3600
 ICI_PASSE_S = 3 * 3600   # à l'aéroport surveillé par l'antenne, les vols terminés restent plus longtemps
@@ -170,14 +171,38 @@ class Client:
 class Tableaux:
     """Relève Home Assistant en boucle. Le fichier d'accès est relu dès qu'il change, sans redémarrage."""
 
-    def __init__(self, acces=ACCES, villes=None, garder=(), entendus=None, mouvements=None):
+    def __init__(self, acces=ACCES, villes=None, garder=(), entendus=None, mouvements=None, memoire=None):
         self.acces, self.villes, self.garder = Path(acces), villes or {}, set(garder)
+        self.memoire = memoire and Path(memoire)  # les vols annoncés, gardés d'un démarrage à l'autre
         self.mouvements = mouvements  # les atterrissages et décollages captés à cet aéroport
         self.entendus = entendus  # les avions entendus récemment par l'antenne
         self._verrou = threading.Lock()
         self._tableaux, self._passages, self._captes = {}, {}, {}
+        self._noms, self._depuis, self._vu_a = {}, None, None  # avant « depuis », on ignore ce que le tableau annonçait
+        self._se_souvenir()
         self._marque, self._client, self._refuse = None, None, False
         self.etat, self.erreur = "absent", None
+
+    def _se_souvenir(self):
+        try:
+            d = json.loads(self.memoire.read_text(encoding="utf-8")) if self.memoire else None
+            if d:
+                passages = {cle(v): v for v in d["vols"] if instant(v)}
+                self._depuis, self._vu_a, self._passages = int(d["depuis"]), int(d["vu_a"]), passages
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"tableaux : mémoire illisible ({type(e).__name__})", file=sys.stderr, flush=True)
+
+    def _retenir(self):
+        if not self.memoire:
+            return
+        neuf = self.memoire.with_suffix(".tmp")
+        try:
+            neuf.write_text(json.dumps({"depuis": self._depuis, "vu_a": self._vu_a, "vols": list(self._passages.values())}, ensure_ascii=False), encoding="utf-8")
+            os.replace(neuf, self.memoire)
+        except OSError as e:
+            print(f"tableaux : mémoire non écrite ({e})", file=sys.stderr, flush=True)
 
     def demarrer(self):
         threading.Thread(target=self._boucle, daemon=True).start()
@@ -236,12 +261,20 @@ class Tableaux:
                     v["ville"] = self.villes.get(v["ville"], v["ville"])
         with self._verrou:
             self._tableaux, self.etat, self.erreur = tableaux, "connecte", None
-            for code in self.garder & set(tableaux):
+            self._noms.update({v["cie"]: v["compagnie"] for x in tableaux.values() for s in x.values() for v in s["vols"] if v["cie"] and v["compagnie"]})
+            suivis = self.garder & set(tableaux)
+            if suivis:
+                if self._vu_a is None or t - self._vu_a > OUBLI_S:
+                    self._depuis = int(t)
+                self._vu_a = int(t)
+            for code in suivis:
                 for sens, s in tableaux[code].items():
                     for v in s["vols"]:
                         if v["situation"] not in ("annule", "deroute"):
                             self._passages[cle(v)] = v
             self._passages = {c: v for c, v in self._passages.items() if instant(v) > t - GARDE_S}
+        if suivis:
+            self._retenir()
         return True
 
     def noter_captes(self, t):
@@ -283,7 +316,7 @@ class Tableaux:
             vols = []
             tous = self._completer(sens, s["vols"], captes_ici, t) if ici else s["vols"]
             for v in sorted(tous, key=lambda v: v["reel"] or v["prevu"] or v["estime"]):
-                if v.get("hors"):
+                if "hors" in v:
                     vols.append({**v, "direct": any(a["hex"] == v["hex"] for a in avions)})
                     continue
                 if instant(v) < t - (ICI_PASSE_S if ici else PASSE_S) and v["situation"] != "en_vol":
@@ -316,9 +349,12 @@ class Tableaux:
                     v.update(reel=m["t"], situation="pose" if sens == "arrivee" else "parti")
                 vols[cle(v)] = v
             else:
+                nom = self._noms.get((m["indicatif"] or "")[:3])
                 hors.append({"sens": sens, "prevu": None, "estime": None, "reel": m["t"], "situation": "pose" if sens == "arrivee" else "parti",
-                             "numero": None, "retard_origine": None, "decolle": m["t"] if sens == "depart" else None, "capte": m["t"], "hors": True,
-                             **{c: m.get(c) for c in ("hex", "indicatif", "immat", "type", "compagnie", "ville", "code", "escale")}})
+                             "numero": None, "retard_origine": None, "decolle": m["t"] if sens == "depart" else None, "capte": m["t"],
+                             # Capté avant le premier relevé : il était peut-être annoncé, on ne le dit pas absent.
+                             "hors": self._depuis is not None and m["t"] >= self._depuis,
+                             **{c: m.get(c) for c in ("hex", "indicatif", "immat", "type", "compagnie", "ville", "code", "escale")}, "compagnie": nom or m.get("compagnie")})
         return [*vols.values(), *hors]
 
     def passage(self, sens, indicatif, immat, t, large=False):

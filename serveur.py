@@ -927,7 +927,8 @@ def main():
         horaires = None
         if carnet:
             ici = aeroports.Aeroports(RACINE / "aeroports.csv.gz").fiche(carnet.aeroport.oaci) if carnet.aeroport else None
-            horaires = tableaux.Tableaux(Path(args.config).with_name(tableaux.ACCES.name), VILLES, [c for c in (ici["iata"], ici["oaci"]) if c] if ici else (), carnet.entendus, carnet.passes)
+            horaires = tableaux.Tableaux(Path(args.config).with_name(tableaux.ACCES.name), VILLES, [c for c in (ici["iata"], ici["oaci"]) if c] if ici else (), carnet.entendus, carnet.passes,
+                                         Path(config["dossier_donnees"]) / "annonces.json")
             carnet.horaires, carnet.code_ici = horaires, ici and ici["iata"]
         # Le bouton de mise à jour n'existe que si l'installateur a préparé le code et la tâche root.
         code = Path(args.config).parent / "code-maj"

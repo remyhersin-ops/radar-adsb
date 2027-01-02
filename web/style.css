@@ -550,6 +550,7 @@ body.en-cockpit { overflow: hidden; }
 .vols em.envol { color: var(--ok); } .vols em.retard { color: var(--attention); background: var(--creux); } .vols em.panne { color: var(--panne); background: var(--creux); }
 .vols .direct { color: var(--accent); font-weight: 600; }
 .vols .ligne.hors { border-left: 4px solid var(--hors); padding-left: 8px; } .vols .hors .ville, .vols .hors time, .vols .hors em, .vols .note.hors { color: var(--hors); }
+.vols .ligne .vol { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vols .capte { color: var(--ok); font-weight: 600; }
 .vols .suite { width: 100%; min-height: 44px; margin-top: 8px; font-weight: 600; color: var(--accent); }
 .vols .note { margin-top: 8px; font-size: 13px; color: var(--doux); } .vols .note.alerte { color: var(--attention); }
