@@ -1,0 +1,8 @@
+[Unit]
+Description=Radar ADS-B, attend une demande de mise à jour
+
+[Path]
+PathExists=/var/lib/radar-adsb/maj-demande
+
+[Install]
+WantedBy=multi-user.target

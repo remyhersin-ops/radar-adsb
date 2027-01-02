@@ -94,6 +94,7 @@
       <div id="f-trajet" class="trajet" hidden></div>
       <div id="f-ecran" class="ecran"></div>
       <p id="f-approche" hidden></p>
+      <p id="f-zones" hidden></p>
       <button type="button" id="f-cockpit">Cockpit plein écran</button>
       <div id="f-profil" hidden></div>
       <dl class="mesures" id="f-mesures"></dl>
@@ -123,7 +124,7 @@
       <ul id="insignes"></ul>
       <p>Instruments : la flèche à côté de la vitesse et de l’altitude montre leur valeur dans 10 secondes. Les cases du haut s’allument quand le pilote automatique utilise ce mode : PA (engagé), ALT (altitude maintenue), VNAV (trajectoire verticale), LNAV (route), APP (approche), TCAS (anticollision en service). Dans le cockpit, chaque losange est un avion proche, avec son écart d’altitude en centaines de pieds ; il est plein à moins de 6 NM et 1 200 ft.</p>
       <p>FL 350 veut dire niveau de vol 350, soit 35 000 pieds. Sous 5 000 pieds et près de Lesquin, l’altitude est corrigée avec la pression du jour.</p>
-      <p>Le bouton Calques ajoute sous les avions la pluie, les couloirs les plus fréquentés, les espaces aériens, le brouillage GPS et la portée de l’antenne. Couloirs : chaque case de 2 km compte les avions qui l’ont traversée. Brouillage : part des avions qui annoncent une position incertaine à plus de 185 m, sur 24 heures ; une zone sans couleur est normale, ou trop peu survolée pour le savoir. Espaces aériens : France métropolitaine, données du Service de l’Information Aéronautique à la date indiquée, non destinées à la navigation ; touche la carte pour lire leurs limites.</p>
+      <p>Le bouton Calques ajoute sous les avions la pluie, les couloirs les plus fréquentés, les espaces aériens, le brouillage GPS et la portée de l’antenne. Couloirs : chaque case de 2 km compte les avions qui l’ont traversée. Brouillage : part des avions qui annoncent une position incertaine à plus de 185 m, sur 24 heures ; une zone sans couleur est normale, ou trop peu survolée pour le savoir. Espaces aériens : France métropolitaine, données du Service de l’Information Aéronautique à la date indiquée, non destinées à la navigation ; touche la carte pour lire leurs limites. Touche le nom d’un aéroport pour ouvrir sa page.</p>
       <p>Le trait devant un avion montre où il sera dans le délai choisi, à vitesse et cap constants. Le trait de couleur derrière l’avion choisi montre son chemin. En zoomant près d’un aéroport, ses pistes apparaissent : gris pour une piste en dur, vert pour l’herbe ou la terre. Fond de carte schématique, non destiné à la navigation.</p>
     </details>
   </aside>
@@ -132,13 +133,14 @@
   <div class="tuiles" id="c-chiffres"></div>
   <div class="barre">
     <div class="segments" role="group" aria-label="Collection">
-      <button type="button" data-vue="avions" aria-pressed="true">Avions</button><button type="button" data-vue="type" aria-pressed="false">Types</button><button type="button" data-vue="compagnie" aria-pressed="false">Compagnies</button><button type="button" data-vue="pays" aria-pressed="false">Pays</button><button type="button" data-vue="bilan" aria-pressed="false">Bilan</button>
+      <button type="button" data-vue="avions" aria-pressed="true">Avions</button><button type="button" data-vue="type" aria-pressed="false">Types</button><button type="button" data-vue="compagnie" aria-pressed="false">Compagnies</button><button type="button" data-vue="pays" aria-pressed="false">Pays</button><button type="button" data-vue="bilan" aria-pressed="false">Bilan</button><button type="button" data-vue="stats" aria-pressed="false">Trafic</button>
     </div>
     <input type="search" id="c-recherche" placeholder="Immatriculation, type, compagnie…" aria-label="Rechercher dans le carnet">
     <button type="button" id="c-nouveaux" aria-pressed="false">Premières fois</button>
     <select id="c-tri" aria-label="Trier"><option value="derniere">Dernier passage</option><option value="premiere">Première capture</option><option value="passages">Plus de passages</option><option value="km_min">Passé le plus près</option></select>
   </div>
   <div id="c-bilan" hidden></div>
+  <div id="c-stats" hidden></div>
   <p id="c-filtre" hidden><span></span><button type="button">Tout afficher</button></p>
   <ul id="c-grille" class="grille"></ul>
   <button type="button" id="c-plus" hidden>Afficher la suite</button>
@@ -170,9 +172,14 @@
 <main id="p-station" hidden>
   <section class="panneau large"><h2 id="st-version">Version</h2><p id="st-date"></p>
     <div class="actions" id="st-recharger" hidden><button type="button">Recharger la page</button></div>
+    <div id="st-maj" hidden></div>
     <details><summary>Nouveautés</summary><div id="st-nouveautes"></div></details></section>
   <section class="large"><h2>Records de la station</h2><ul class="grille" id="st-records"></ul></section>
   <section class="panneau large"><h2>Avions captés par jour</h2><div id="st-jours"></div></section>
+  <section class="panneau large"><h2>Santé de l’antenne</h2><p id="st-sante-etat"></p>
+    <div class="barre"><div class="segments" role="group" aria-label="Période"><button type="button" data-sante="jours" aria-pressed="true">30 jours</button><button type="button" data-sante="heures" aria-pressed="false">48 heures</button></div>
+    <select id="st-sante-mesure" aria-label="Mesure"><option value="debit">Messages par seconde</option><option value="signal">Force du signal</option></select></div>
+    <div id="st-sante"></div><p id="st-sante-note"></p><ul id="st-coupures"></ul></section>
   <section class="panneau large"><h2>Sources</h2><div id="st-sources"></div></section>
   <section class="panneau"><h2>Réception</h2><dl class="mesures" id="st-chiffres"></dl><p id="st-note"></p></section>
   <section class="panneau"><h2>Portée par direction</h2><div id="st-portee"></div></section>
@@ -206,7 +213,9 @@
 <script src="/recherche.js"></script>
 <script src="/favoris.js"></script>
 <script src="/calques.js"></script>
+<script src="/aeroport.js"></script>
 <script src="/app.js"></script>
 <script src="/pages.js"></script>
+<script src="/sante.js"></script>
 </body>
 </html>

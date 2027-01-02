@@ -23,7 +23,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote
 
+import aeroports
 import certificat
+import maj
 import sauvegarde
 from carnet import Carnet
 
@@ -55,6 +57,8 @@ FICHIERS = {
     "/instruments.js": ("web/instruments.js", "text/javascript; charset=utf-8"),
     "/navigation.js": ("web/navigation.js", "text/javascript; charset=utf-8"),
     "/calques.js": ("web/calques.js", "text/javascript; charset=utf-8"),
+    "/aeroport.js": ("web/aeroport.js", "text/javascript; charset=utf-8"),
+    "/sante.js": ("web/sante.js", "text/javascript; charset=utf-8"),
     "/recherche.js": ("web/recherche.js", "text/javascript; charset=utf-8"),
     "/favoris.js": ("web/favoris.js", "text/javascript; charset=utf-8"),
     "/espaces.json": ("web/espaces.json", "application/json; charset=utf-8"),
@@ -161,6 +165,7 @@ class Station:
         self.jour, self.depuis = None, None
         self.vus, self.pic, self.secteurs = set(), 0, [0] * 8
         self.debit, self._messages, self._instant = None, None, None
+        self.total = 0  # messages reçus depuis le démarrage, même si le compteur du récepteur repart de zéro
 
     def noter(self, bruts, messages=None, now=None):
         jour = time.strftime("%Y-%m-%d")
@@ -178,6 +183,8 @@ class Station:
         if messages is not None and now is not None:
             if self._instant is not None and now > self._instant and messages >= self._messages:
                 self.debit = round((messages - self._messages) / (now - self._instant), 1)
+            if self._messages is not None:
+                self.total += messages - self._messages if messages >= self._messages else messages
             self._messages, self._instant = messages, now
 
     def resume(self):
@@ -669,7 +676,7 @@ def securiser(serveur, dossier):
     threading.Thread(target=veiller, daemon=True).start()
 
 
-def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racine=None):
+def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racine=None, guichet=None):
     contenus = {url: ((RACINE / chemin).read_bytes(), mime)
                 for url, (chemin, mime) in FICHIERS.items()}
     if racine:  # certificat public à installer sur le téléphone ; la clé, elle, n'est jamais servie
@@ -679,6 +686,7 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
     contenus = {url: (corps if mime.startswith("image/") else gzip.compress(corps, 6), corps if len(corps) < 200_000 else None, mime)
                 for url, (corps, mime) in contenus.items()}
     copie_en_cours = threading.Lock()
+    terrains = aeroports.Aeroports(RACINE / "aeroports.csv.gz")
 
     class Requete(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -711,6 +719,15 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                 except (KeyError, ValueError):
                     hauteur = 10
                 self._json(carnet.comparer_portee(min(200, max(1, hauteur))))
+            elif m := re.fullmatch(r"/api/terrain/([A-Z]{4})(/meteo)?", chemin):
+                a = terrains.fiche(m[1])
+                if a is None:
+                    self._introuvable()
+                elif m[2]:
+                    self._json(terrains.meteo(m[1], time.time()))
+                else:
+                    a["ville"] = VILLES.get(a["ville"], a["ville"])
+                    self._json({"aeroport": a, "autour": aeroports.autour(a, fusionner(sources)["avions"])})
             elif chemin == "/api/station":
                 self._json(etat_station(sources, carnet))
             elif chemin.startswith(("/api/fiche/", "/api/trajet/")):
@@ -738,6 +755,12 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                 self._telecharger()
             elif carnet and chemin == "/api/journal":
                 self._json(carnet.journal())
+            elif carnet and chemin == "/api/sante":
+                self._json(carnet.sante(time.time()))
+            elif carnet and chemin == "/api/statistiques":
+                self._json(carnet.statistiques(time.time()))
+            elif guichet and chemin == "/api/maj":
+                self._json(guichet.resume(suite == "verifier"))
             elif carnet and chemin == "/api/records":
                 self._json(carnet.tableau())
             elif carnet and chemin == "/api/replay":
@@ -760,10 +783,21 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
             except ValueError:
                 taille = -1
             self.close_connection = True
-            if not carnet or self.path != "/api/favoris":
+            if not (carnet and self.path == "/api/favoris" or guichet and self.path == "/api/maj"):
                 self._introuvable()
             elif self.headers.get_content_type() != "application/json" or not 0 < taille <= 2000:
                 self._repondre(400, b"Demande refus\xc3\xa9e", "text/plain; charset=utf-8")
+            elif self.path == "/api/maj":
+                try:
+                    guichet.demander(json.loads(self.rfile.read(taille))["code"])
+                except PermissionError as e:
+                    self._repondre(403, str(e).encode(), "text/plain; charset=utf-8")
+                except (ValueError, KeyError, TypeError):
+                    self._repondre(400, "Demande refusée".encode(), "text/plain; charset=utf-8")
+                except OSError:
+                    self._repondre(503, "La demande n'a pas pu être enregistrée.".encode(), "text/plain; charset=utf-8")
+                else:
+                    self._json({"demandee": True})
             else:
                 try:
                     d = json.loads(self.rfile.read(taille))
@@ -882,6 +916,9 @@ def main():
         if config.get("dossier_donnees") and locale.get("url") and not args.demo:
             carnet = Carnet(Path(config["dossier_donnees"]) / "carnet.db", sources, fusionner, fiches,
                             config.get("aeroport"), config.get("replay_jours", 7), config.get("carte", {}).get("centre"))
+        # Le bouton de mise à jour n'existe que si l'installateur a préparé le code et la tâche root.
+        code = Path(args.config).parent / "code-maj"
+        guichet = maj.Guichet(VERSION, code) if carnet and code.exists() and Path(carnet.chemin).parent == maj.DEMANDE.parent else None
         carte, racine = config.get("carte", {}), None
         if config.get("aeroport"):
             carte["aeroport"] = {c: config["aeroport"][c] for c in ("oaci", "altitude_ft", "pistes")}
@@ -890,7 +927,7 @@ def main():
         if sur and certificat.adresse(dossier):
             try:  # sans adresse sécurisée, l'application marche quand même
                 racine = (dossier / "racine.cer").read_bytes()
-                serveur_sur = creer_serveur(config["ecoute_adresse"], sur, sources, carte, fiches, carnet, racine)
+                serveur_sur = creer_serveur(config["ecoute_adresse"], sur, sources, carte, fiches, carnet, racine, guichet)
                 securiser(serveur_sur, dossier)
                 carte["adresse_sure"] = f"https://{certificat.adresse(dossier)}:{sur}/"
             except OSError as e:
@@ -898,7 +935,7 @@ def main():
                 if serveur_sur:
                     serveur_sur.server_close()
                 serveur_sur = racine = None
-        serveur = creer_serveur(config["ecoute_adresse"], config["ecoute_port"], sources, carte, fiches, carnet, racine)
+        serveur = creer_serveur(config["ecoute_adresse"], config["ecoute_port"], sources, carte, fiches, carnet, racine, guichet)
     except (OSError, ValueError, KeyError, sqlite3.Error) as e:
         sys.exit(f"Démarrage impossible : {e}")
     for source in sources:

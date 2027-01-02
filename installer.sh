@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "== 1/4 Paquets nécessaires"
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends python3 openssl git ca-certificates curl tzdata smbclient \
+apt-get install -o DPkg::Lock::Timeout=300 -y -qq --no-install-recommends python3 openssl git ca-certificates curl tzdata smbclient \
   gcc make libc6-dev pkg-config libzstd-dev zlib1g-dev libncurses-dev >/dev/null
 
 echo "== 2/4 Configuration"
@@ -57,19 +57,22 @@ fi
 echo "== 4/4 Application et démarrage automatique"
 id radar-adsb >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin radar-adsb
 rm -rf "$DEST/web"
-cp -r serveur.py carnet.py calques.py relief.py recompter.py sauvegarde.py certificat.py web "$DEST/"
+cp -r serveur.py aeroports.py aeroports.csv.gz carnet.py calques.py relief.py recompter.py sauvegarde.py certificat.py maj.py web "$DEST/"
 chmod -R u=rwX,go=rX "$DEST"
-chmod 755 "$DEST/readsb" "$DEST/sauvegarde.py"
+chmod 755 "$DEST/readsb" "$DEST/sauvegarde.py" "$DEST/maj.py"
 ln -sf "$DEST/sauvegarde.py" /usr/local/bin/radar-sauvegarde
+ln -sf "$DEST/maj.py" /usr/local/bin/radar-maj
+python3 maj.py preparer radar-adsb
 # La première adresse de la VM sur le réseau : le certificat n'est valable que pour elle.
 IP=$(hostname -I | cut -d' ' -f1)
 python3 certificat.py /etc/radar-adsb/certificat "$IP" radar-adsb ||
   echo "Adresse sécurisée non préparée : la position du téléphone ne sera pas disponible, le reste marche."
-install -m 644 radar-adsb.service radar-readsb.service radar-sauvegarde.service radar-sauvegarde.timer /etc/systemd/system/
+install -m 644 radar-adsb.service radar-readsb.service radar-sauvegarde.service radar-sauvegarde.timer radar-maj.service radar-maj.path /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable -q radar-readsb radar-adsb
+systemctl enable -q radar-readsb radar-adsb radar-maj.path
 systemctl restart radar-readsb radar-adsb
 systemctl try-restart radar-sauvegarde.timer
+systemctl start radar-maj.path
 
 PORT=$(python3 configurer.py port "$CONFIG")
 echo "Vérification des sources (jusqu'à une minute)..."
@@ -103,4 +106,5 @@ print(json.load(ouvrir(f"http://127.0.0.1:{sys.argv[1]}/api/config", timeout=5))
 PY
 ) || SURE=
 [ -z "$SURE" ] || echo "Adresse sécurisée, pour utiliser la position du téléphone : $SURE (certificat à installer d'abord, voir la page Station)"
+echo "Prochaines mises à jour : page Station, avec le code $(cat /etc/radar-adsb/code-maj) (pour le revoir : sudo radar-maj code)"
 [ -f /etc/radar-adsb/sauvegarde.acces ] || echo "Pour sauvegarder le carnet chaque nuit : sudo radar-sauvegarde configurer"

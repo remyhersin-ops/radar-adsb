@@ -1,5 +1,17 @@
 [
   {
+    "version": "1.1",
+    "date": "2027-01-02",
+    "nouveautes": [
+      "Mise à jour depuis la page Station, avec un code, sans commande à copier",
+      "Page d’un aéroport : touche son nom sur la carte ou dans un trajet pour voir l’heure locale, la météo et les avions autour",
+      "Espaces aériens : choix du type et de la tranche d’altitude",
+      "Fiche de l’avion : la zone aérienne qu’il traverse en France",
+      "Santé de l’antenne dans la page Station : réception sur 30 jours, force du signal et coupures",
+      "Trafic dans le Carnet : heures de pointe, jours, mois, compagnies et modèles"
+    ]
+  },
+  {
     "version": "1.0",
     "date": "2027-01-02",
     "nouveautes": [

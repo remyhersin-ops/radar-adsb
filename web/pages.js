@@ -239,11 +239,12 @@ const PageCarnet = (() => {
   function afficherCarnet() {
     const q = $("c-recherche").value.trim().toLowerCase(), neufs = $("c-nouveaux").getAttribute("aria-pressed") === "true", tri = $("c-tri").value;
     for (const b of document.querySelectorAll("[data-vue]")) b.setAttribute("aria-pressed", b.dataset.vue === vue);
-    const bilan = vue === "bilan";
+    const bilan = vue === "bilan" || vue === "stats";
     for (const k of ["c-chiffres", "c-grille", "c-recherche", "c-nouveaux", "c-tri"]) $(k).hidden = bilan;
-    $("c-bilan").hidden = !bilan;
+    $("c-bilan").hidden = vue !== "bilan";
+    $("c-stats").hidden = vue !== "stats";
     $("c-filtre").hidden = !filtre;
-    if (bilan) { $("c-plus").hidden = true; afficherBilan(); return; }
+    if (bilan) { $("c-plus").hidden = true; if (vue === "stats") Statistiques.afficher($("c-stats")); else afficherBilan(); return; }
     if (filtre) $("c-filtre").firstChild.textContent = filtre[1];
     const g = $("c-grille");
     g.classList.toggle("collection", vue !== "avions");
@@ -351,8 +352,8 @@ function ficheVol(corps, x) {
   const z = document.createElement("section"), arrivee = x.sens !== "depart";
   z.className = "vol";
   if (x.trajet === "connu") {
-    const tr = ajouter(z, "div", undefined, "trajet"), bout = (code, ville) => { const e = ajouter(tr, "div"); ajouter(e, "strong", code || "?"); ajouter(e, "span", ville || ""); };
-    const ici = [x.ici, $("a-nom").textContent.replace(/ \(.*/, "")], la = [x.code, x.ville];
+    const tr = ajouter(z, "div", undefined, "trajet"), bout = (code, ville, oaci) => Terrain.lien(tr, oaci, (e) => { ajouter(e, "strong", code || "?"); ajouter(e, "span", ville || ""); });
+    const ici = [x.ici, $("a-nom").textContent.replace(/ \(.*/, ""), $("a-nom").dataset.oaci], la = [x.code, x.ville, x.escale];
     bout(...(arrivee ? la : ici)); ajouter(tr, "i"); bout(...(arrivee ? ici : la));
   } else {
     ajouter(z, "p", SANS_TRAJET[x.trajet], "sansville");
@@ -456,7 +457,12 @@ async function pageAeroport() {
   try { d = await lireJSON("/api/aeroport"); } catch { $("a-piste").textContent = "Données indisponibles."; return; }
   if (!d.aeroport) { $("a-piste").textContent = "Aucun aéroport configuré."; return; }
   const m = d.meteo, { nom: n, oaci, pistes } = d.aeroport, dernier = d.mouvements.find((x) => !(x.sens in INTERROMPUE));
-  $("a-nom").textContent = `${n} (${oaci})`;
+  if ($("a-nom").dataset.oaci !== oaci) {
+    $("a-nom").dataset.oaci = oaci;
+    $("a-nom").replaceChildren();
+    const b = ajouter($("a-nom"), "button", `${n} (${oaci})`);
+    b.type = "button"; b.title = "Fiche de l’aéroport"; b.onclick = () => Terrain.ouvrir(oaci);
+  }
   let active = null, texte = "Piste en service inconnue pour l’instant.";
   if (dernier && Date.now() / 1000 - dernier.t < 7200) { active = dernier.piste; texte = `Piste ${active} en service, d’après ${dernier.sens === "arrivee" ? "l’atterrissage" : "le décollage"} de ${heureDe(dernier.t)}.`; }
   else if (m && m.vent_de !== null && m.vent_kt >= 3) {
