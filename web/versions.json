@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.4.2",
+    "date": "2027-01-02",
+    "nouveautes": [
+      "Lesquin : l’heure d’une arrivée captée est celle du toucher des roues, et non plus celle du début de l’approche"
+    ]
+  },
+  {
     "version": "1.4.1",
     "date": "2027-01-02",
     "nouveautes": [

@@ -352,13 +352,14 @@ class Memoire(unittest.TestCase):
     def test_atterrissage_et_survol(self):
         T, seuil, c = 1_700_000_000, (50.5685, 3.12223), math.radians(257.3)
         for haut, vario, attendu in ((0, -750, 1), (3500, -750, 0), (0, 0, 0)):
-            self.carnet._mouvements.clear(); self.carnet._derniers.clear()
+            self.carnet._mouvements.clear(); self.carnet._derniers.clear(); self.carnet._finales.clear()
             for k in range(30):
                 km = 10 - k * 0.3
                 self.bruts = [self.avion(lat=seuil[0] - km / 111.195 * math.cos(c), track=257, baro_rate=vario, gs=140,
                                          lon=seuil[1] - km / (111.195 * math.cos(math.radians(seuil[0]))) * math.sin(c),
                                          alt_baro=157 + 172 * km + haut)]
                 self.carnet._surveiller(self.sources[0].lire()[1], T + 5 * k)
+            self.carnet._surveiller([], T + 300)
             self.assertEqual([(m[1], m[7]) for m in self.carnet._mouvements], [("arrivee", "26")] * attendu)
 
     def decoller(self, T, **k):
@@ -386,10 +387,46 @@ class Memoire(unittest.TestCase):
         self.carnet.ecrire(t)
         return [m["sens"] for m in self.carnet.mouvements(t)["mouvements"]][::-1]
 
+    def poser(self, t):
+        """Trop bas pour être entendu : l'avion se pose sans être revu."""
+        self.bruts = []
+        self.carnet.observer(t + 60)
+        return t + 60
+
+    def test_heure_du_toucher(self):
+        T = 1_700_000_000
+        t = self.approcher(T, self.FINALE, flight="RYR1")
+        self.assertEqual(self.sens(t), [])   # encore à 1,4 km du seuil : pas atterri
+        t = self.poser(t)
+        self.assertEqual(self.sens(t), ["arrivee"])
+        # Dernier point reçu à T + 45 s et 1,4 km du seuil, à 140 kt : 1,75 km en 24 s.
+        self.assertAlmostEqual(self.carnet.mouvements(t)["mouvements"][0]["t"], T + 69, delta=1)
+        # Vu au sol avant l'heure calculée : c'est l'heure du sol qui compte.
+        T += 86400
+        t = self.approcher(T, self.FINALE)
+        self.bruts = [self.avion(alt_baro="ground")]
+        self.carnet.observer(t)
+        self.carnet.ecrire(t)
+        self.assertAlmostEqual(self.carnet.mouvements(t)["mouvements"][0]["t"], t, delta=1)
+        # Arrêt du radar pendant l'approche : l'arrivée n'est pas perdue.
+        T += 86400
+        t = self.approcher(T, self.FINALE)
+        self.carnet.ecrire(t, fermer=True)
+        self.assertEqual(len(self.ouvrir().mouvements(t + 60)["mouvements"]), 1)
+
+    def test_remise_apres_inscription(self):
+        """L'arrivée est déjà dans la base quand l'avion, perdu de vue, est retrouvé en montée."""
+        T = 1_700_000_000
+        t = self.poser(self.approcher(T, self.FINALE, flight=None))
+        self.assertEqual(self.sens(t), ["arrivee"])
+        t = self.approcher(t + 5, self.MONTEE, flight="RYR2")
+        self.assertEqual(self.sens(t), ["remise"])
+        self.assertEqual(self.carnet.mouvements(t)["remises"][0]["indicatif"], "RYR2")
+
     def test_remise_de_gaz(self):
         T = 1_700_000_000
         t = self.approcher(T, self.FINALE + self.MONTEE)
-        t = self.approcher(t + 400, self.FINALE)  # seconde approche, 8 minutes après
+        t = self.poser(self.approcher(t + 400, self.FINALE))  # seconde approche, 8 minutes après
         self.assertEqual(self.sens(t), ["remise", "arrivee"])
         r, = self.carnet.mouvements(t)["remises"]
         self.assertEqual((r["sens"], r["piste"], r["t"]), ("remise", "26", T + 5))

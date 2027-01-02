@@ -28,6 +28,7 @@ IMAGES_MAX = 360      # une heure de replay gardée en mémoire si le disque ref
 URGENCES = ("7500", "7600", "7700")
 JOURNAL_JOURS = 365
 COMPLETER_S = 15 * 60  # un indicatif entendu dans ce délai appartient encore au même décollage ou atterrissage
+TOUCHER_KM = 0.35      # les roues touchent environ 350 m après le seuil
 FINALE_S = 4 * 60      # une remontée dans ce délai après une approche est une remise de gaz, pas un nouveau vol
 TRACE_S = 3600
 CHALEUR_MOIS = 3       # mois de couloirs gardés, mois en cours compris
@@ -144,6 +145,14 @@ class Aeroport:
             if a["vario_ft_min"] > 400 and 0.5 < le_long < p["km"] + 9 and travers < 0.8:
                 return "depart", p["nom"]
         return None
+
+    def toucher_dans(self, a, piste):
+        """Secondes entre la position de l'avion et le toucher des roues, à sa vitesse actuelle."""
+        p = next(p for p in self.pistes if p["nom"] == piste)
+        x, y = plan(a["lat"], a["lon"], *p["seuil"])
+        c = math.radians(p["cap"])
+        vitesse = a["vitesse_kt"] if a["vitesse_kt"] and a["vitesse_kt"] > 40 else 130
+        return max(0, TOUCHER_KM - x * math.sin(c) - y * math.cos(c)) / (vitesse * KM / 3600)
 
 
 class Carnet:
@@ -538,33 +547,52 @@ class Carnet:
             if self._approches.get(a["hex"]) != r or t - self._derniers.get((a["hex"], r[0]), 0) < 15 * 60:
                 continue
             self._derniers[(a["hex"], r[0])] = t
-            f = self.fiches.identite(a)
-            if not a["indicatif"]:
-                self._sans_indicatif[a["hex"]] = int(t)
-            if r[0] == "arrivee":
-                self._finales[a["hex"]] = {"debut": int(t), "t": t, "bas": a["altitude_ft"], "sol": False, "monte": 0}
-            with self._verrou:
-                self._mouvements.append((int(t), r[0], a["hex"], a["indicatif"], a["immat"] or f.get("immat"),
-                                         a["type"] or f.get("type"), f.get("compagnie"), r[1], None, None))
+            if r[0] == "arrivee":  # inscrite seulement quand les roues touchent
+                self._finales[a["hex"]] = {"debut": int(t), "t": t, "bas": a["altitude_ft"], "sol": False, "monte": 0, "attente": True,
+                                           "avion": a, "piste": r[1], "pose": t - a["position_age_s"] + self.aeroport.toucher_dans(a, r[1])}
+            else:
+                self._inscrire(int(t), r[0], a, r[1])
         self._approches = approches
-        self._finales = {c: f for c, f in self._finales.items() if t - f["t"] < FINALE_S}
+        self._poser(t)
+        self._finales = {c: f for c, f in self._finales.items() if f["attente"] or t - max(f["t"], f["pose"]) < FINALE_S}
         self._sans_indicatif = {c: x for c, x in self._sans_indicatif.items() if t - x < COMPLETER_S}
         self._derniers = {c: x for c, x in self._derniers.items() if t - x < 15 * 60}
+
+    def _inscrire(self, t, sens, a, piste):
+        if not a["indicatif"]:
+            self._sans_indicatif[a["hex"]] = t
+        f = self.fiches.identite(a)
+        with self._verrou:
+            self._mouvements.append((t, sens, a["hex"], a["indicatif"], a["immat"] or f.get("immat"),
+                                     a["type"] or f.get("type"), f.get("compagnie"), piste, None, None))
+
+    def _poser(self, t):
+        """Inscrit les arrivées dont les roues ont touché la piste à l'instant t."""
+        for f in list(self._finales.values()):
+            if f["attente"] and t >= f["pose"]:
+                f["attente"], f["debut"] = False, int(f["pose"])
+                self._inscrire(f["debut"], "arrivee", f["avion"], f["piste"])
 
     def _remise(self, a, r, t):
         """Vrai si l'avion remonte juste après une approche : elle devient une remise de gaz, ou un toucher s'il a été vu au sol.
 
-        L'approche était déjà inscrite comme une arrivée. Ce qui suit n'est pas un départ.
+        L'approche est peut-être déjà inscrite comme une arrivée. Ce qui suit n'est pas un départ.
         """
         f = self._finales.get(a["hex"])
         if f is None:
             return False
         if a["au_sol"]:
             f["sol"] = True
+            if f["attente"]:
+                f["pose"] = min(f["pose"], t - a["vu_s"])
+        if f["attente"]:
+            f["avion"] = {**a, "indicatif": a["indicatif"] or f["avion"]["indicatif"]}
         if a["altitude_ft"] is None or a["vario_ft_min"] is None:
             return False
         if r and r[0] == "arrivee":
             f["t"], f["monte"] = t, 0
+            if f["attente"]:  # plus l'avion est près, plus l'heure est juste
+                f["piste"], f["pose"] = r[1], t - a["position_age_s"] + self.aeroport.toucher_dans(a, r[1])
         f["bas"] = min(f["bas"], a["altitude_ft"])
         monte = a["vario_ft_min"] > 300 and ((r and r[0] == "depart") or a["altitude_ft"] > f["bas"] + 500)
         f["monte"] = f["monte"] + 1 if monte else 0
@@ -572,12 +600,18 @@ class Carnet:
             del self._finales[a["hex"]]
             self._derniers.pop((a["hex"], "arrivee"), None)  # la prochaine approche compte
             self._derniers[(a["hex"], "depart")] = t
-            with self._verrou:
-                self._requalifies.append(("toucher" if f["sol"] else "remise", a["hex"], f["debut"]))
+            sens = "toucher" if f["sol"] else "remise"
+            if f["attente"]:
+                self._inscrire(f["debut"], sens, f["avion"], f["piste"])
+            else:
+                with self._verrou:
+                    self._requalifies.append((sens, a["hex"], f["debut"]))
             return True
         return monte
 
     def ecrire(self, t, fermer=False):
+        if fermer:
+            self._poser(math.inf)  # un arrêt pendant une approche ne perd pas l'arrivée
         with self._verrou:
             sales, self._sales = self._sales, {}
             images, self._images = self._images, []
