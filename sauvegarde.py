@@ -28,7 +28,7 @@ ACCES = CONFIG.with_name("sauvegarde.acces")   # identifiants du partage, lisibl
 DOSSIER = "radar-adsb"
 FICHIER = re.compile(r"carnet-(\d{4}-\d{2})-\d{2}-\d{6}\.db\.gz")
 JOURNALIERES, MENSUELLES = 30, 12
-TEMPORAIRES = ("images",)
+TEMPORAIRES = ("images", "brouillage")
 
 
 # --- Copie de la base ----------------------------------------------------------------------------

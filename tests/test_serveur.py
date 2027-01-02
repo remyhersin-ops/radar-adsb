@@ -3,10 +3,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE))
+import calques
 import carnet
 import certificat
 import configurer
 import recompter
+import relief
 import sauvegarde
 import serveur
 EXEMPLE = RACINE / "exemple" / "aircraft.json"
@@ -145,8 +147,8 @@ class Memoire(unittest.TestCase):
         self.sources = [Source()]
         self.carnet = self.ouvrir()
 
-    def ouvrir(self):
-        return carnet.Carnet(Path(self.d.name) / "c.db", self.sources, lambda s: {"avions": s[0].lire()[1]}, serveur.Fiches(self.d.name), self.CONF["aeroport"])
+    def ouvrir(self, **k):
+        return carnet.Carnet(Path(self.d.name) / "c.db", self.sources, lambda s: {"avions": s[0].lire()[1]}, serveur.Fiches(self.d.name), self.CONF["aeroport"], **k)
 
     def avion(self, **k):
         return {"hex": "4ca80b", "flight": "RYR1", "seen": 0, "seen_pos": 0, "lat": 51, "lon": 3, "r_dst": 100,
@@ -478,6 +480,108 @@ class Memoire(unittest.TestCase):
         suite.ecrire(T + 400)
         self.assertEqual(suite.mouvements(T + 400)["mouvements"][0]["indicatif"], "RYR51RG")
 
+    def test_favoris(self):
+        T = 1_700_000_000
+        c = self.carnet
+        c.choisir_favori("compagnie", "RYR", " Ryanair ", True, T)
+        c.choisir_favori("avion", "abcdef", None, True, T)
+        for faux in (("avion", "<b>", "x", True), ("compagnie", "ryr", "x", True), ("autre", "RYR", "x", True), ("avion", None, "x", True), ("avion", "abcdef", "x", 1)):
+            with self.assertRaises(ValueError): c.choisir_favori(*faux, T)
+        self.bruts = [self.avion(), self.avion(hex="abcdef", flight="FGXYZ"), self.avion(hex="aaaaaa", flight="RYRAB")]
+        for k in range(4): c.observer(T + 5 * k)
+        c.ecrire(T + 30)
+        self.assertEqual({(e["hex"], e["genre"]) for e in c.journal()["evenements"]}, {("4ca80b", "favori"), ("abcdef", "favori")})
+        suite = self.ouvrir()  # la liste survit à un redémarrage
+        self.assertEqual(suite.favoris["compagnie", "RYR"]["nom"], "Ryanair")
+        suite.choisir_favori("compagnie", "RYR", None, False, T)
+        self.assertEqual(list(suite.favoris), [("avion", "abcdef")])
+        self.assertEqual(suite.bilan()["journal"], {"favori": 2})
+
+    def voler(self, caps, T=1_700_000_000, pas=5, alt=3000, **k):
+        """Fait voler un avion en suivant ces caps, et renvoie les genres notés au Journal."""
+        lat, lon = 50.6, 3
+        for i, cap in enumerate(caps):
+            lat, lon = relief.destination((lat, lon), cap, .05 * pas)
+            self.bruts = [self.avion(lat=lat, lon=lon, track=cap % 360, alt_baro=alt, gs=97, r_dst=10, **k)]
+            self.carnet.observer(T + pas * i)
+        self.carnet.ecrire(T + pas * len(caps))
+        return [e["genre"] for e in self.carnet.journal()["evenements"]]
+
+    def test_cercles(self):
+        self.assertEqual(self.voler([10 * i for i in range(70)]), [])  # un tour et trois quarts : pas encore
+        self.assertEqual(self.voler([10 * i for i in range(100)], 1_700_100_000), ["cercles"])
+
+    def test_cercles_ecartes(self):
+        self.assertEqual(self.voler([10 * i for i in range(100)], alt=1100), [])   # tours de piste
+        self.assertEqual(self.voler([10 * i for i in range(100)], 1_700_100_000, t="GLID"), [])  # planeur
+        self.assertEqual(self.voler([30 * (-1) ** i for i in range(300)], 1_700_200_000), [])  # virages qui s'annulent
+
+    def test_quadrillage(self):
+        ligne, retour, demi_g, demi_d = [0] * 30, [180] * 30, list(range(0, 180, 15)), list(range(180, 0, -15))
+        vol = ligne + demi_g + retour + demi_d + ligne + demi_g + retour + demi_d + ligne + demi_g + retour
+        self.assertEqual(self.voler(ligne + demi_g + retour + demi_d + ligne), [])
+        self.assertEqual(self.voler(vol, 1_700_100_000), ["quadrillage"])
+
+    def test_couloirs_et_portee(self):
+        T = 1_700_000_000
+        def passer(c, t):
+            for k in range(30):
+                lat, lon = relief.destination((50.7, 3.1), 90, 100 + 1.2 * k)
+                self.bruts = [self.avion(lat=lat, lon=lon, alt_baro=35000, r_dst=(100 + 1.2 * k) / 1.852)]
+                c.observer(t + 5 * k)
+            c.ecrire(t + 200)
+        c = self.ouvrir(centre=[50.7, 3.1])
+        passer(c, T)
+        cases = c.couloirs()["cases"]
+        self.assertTrue(all(x[2:] == [0, 0, 1] for x in cases))  # une seule fois par case, à l'étage du haut
+        self.assertIn(len(cases), range(15, 22))  # 35 km, cases de 2 km
+        n = {x["ft"]: x for x in c.comparer_portee(10)["niveaux"]}
+        self.assertAlmostEqual(max(x or 0 for x in n[35000]["reel"]), 133.6, delta=.2)
+        self.assertEqual((n[10000]["reel"], n[35000]["theorique"]), ([None] * 72, None))
+        passer(c, T + 7200)
+        self.assertEqual(max(x[4] for x in c.couloirs()["cases"]), 2)
+        # Première mise à jour : les calques sont refaits d'après le replay, dans les mêmes cases.
+        avant = {tuple(x[:2]) for x in c.couloirs()["cases"]}
+        db = c._base()
+        with db: db.execute("DELETE FROM chaleur"); db.execute("DELETE FROM portee")
+        db.close()
+        c = self.ouvrir(centre=[50.7, 3.1])
+        self.assertTrue(c._a_reprendre)
+        c.reprendre_calques(T + 9000)
+        c.ecrire(T + 9000)
+        refait = {tuple(x[:2]) for x in c.couloirs()["cases"]}
+        self.assertTrue(refait and refait <= avant)
+        self.assertFalse(self.ouvrir(centre=[50.7, 3.1])._a_reprendre)
+        c.ecrire(T + 120 * 86400)  # quatre mois plus tard
+        self.assertEqual((c.couloirs()["cases"], c.comparer_portee(10)["depuis"]), ([], None))
+
+    def test_brouillage(self):
+        T = 1_700_000_000
+        def trafic(mauvais, bons=20):
+            return [self.avion(hex=f"{i:06x}", lat=54.14, lon=18, nac_p=0 if i < mauvais else 9) for i in range(mauvais + bons)]
+        self.bruts = trafic(1)
+        self.carnet.observer(T)
+        self.assertEqual(self.carnet.brouillage.resume(T)["zones"], [])  # un seul appareil : sans doute mal réglé
+        self.bruts = trafic(6)
+        self.carnet.observer(T + 30)
+        z, = self.carnet.brouillage.resume(T + 30)["zones"]
+        self.assertEqual(z[2:], [round(100 * 5 / 26, 1), 6, 26])
+        self.carnet.ecrire(T + 60, True)
+        self.assertEqual(self.ouvrir().brouillage.resume(T + 60)["zones"], [z])
+        self.assertEqual(self.ouvrir().brouillage.resume(T + 90000)["zones"], [])  # 24 heures glissantes
+
+    def test_copie_avec_les_calques(self):
+        self.carnet.choisir_favori("avion", "abcdef", "F-GXYZ", True, 1)
+        self.carnet.brouillage.noter([], 1_700_000_000)
+        self.carnet.ecrire(1_700_000_000, True)
+        copie = Path(self.d.name) / "copie.db.gz"
+        sauvegarde.copier(self.carnet.chemin, copie)
+        brut = Path(self.d.name) / "lu.db"
+        brut.write_bytes(gzip.decompress(copie.read_bytes()))
+        db = carnet.sqlite3.connect(brut)
+        self.assertEqual([db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("favoris", "brouillage")], [1, 0])
+        db.close()
+
     def test_metar(self):
         m = carnet.lire_metar("LFQQ 311730Z VRB03G15KT 0800 -SHRA FG BKN004 M01/M02 Q0998 NOSIG=")
         self.assertEqual((m["vent_de"], m["vent_kt"], m["rafales_kt"], m["visibilite_m"], m["temp"], m["qnh"], m["temps"], m["nuages"]),
@@ -509,6 +613,54 @@ class Demarrage(unittest.TestCase):
                 f.write_text(json.dumps({"now": 1 + messages, "messages": messages, "aircraft": []}))
                 s.relever()
                 self.assertEqual(s.lire()[0]["etat"], attendu)
+
+
+class Relief(unittest.TestCase):
+    def test_terrain_plat(self):
+        """Sur un sol plat, on retrouve la formule usuelle : 4,12 fois la somme des racines des hauteurs."""
+        sol = relief.array("h", bytes(2 * (1 + 360 * len(relief.PAS))))
+        for ft in (10000, 35000):
+            self.assertAlmostEqual(relief.portees(sol, 10, ft)[0], 4.12 * (math.sqrt(ft * .3048) + math.sqrt(10)), delta=1)
+
+    def test_colline(self):
+        sol = relief.array("h", bytes(2 * (1 + 360 * len(relief.PAS))))
+        sol[1 + 90 * len(relief.PAS) + relief.PAS.index(10)] = 400  # une colline de 400 m, à 10 km à l'est
+        p = relief.portees(sol, 10, 10000)
+        self.assertLess(p[90], 80)
+        self.assertGreater(p[91], 200)
+
+    def test_png(self):
+        import random, zlib
+        alea = random.Random(1)
+        def bloc(genre, d): return struct.pack(">I", len(d)) + genre + d + struct.pack(">I", zlib.crc32(genre + d))
+        lignes = [bytes(alea.randrange(256) for _ in range(768)) for _ in range(256)]
+        brut, avant = b"", bytes(768)
+        for y, l in enumerate(lignes):  # les cinq filtres du format, chacun son tour
+            f, g, c = y % 5, b"\0\0\0" + l[:-3], b"\0\0\0" + avant[:-3]
+            def paeth(a, b, c): return min((abs(b - c), 0, a), (abs(a - c), 1, b), (abs(a + b - 2 * c), 2, c))[2]
+            prevu = [bytes(768), g, avant, bytes((a + b) // 2 for a, b in zip(g, avant)), bytes(map(paeth, g, avant, c))][f]
+            brut, avant = brut + bytes([f]) + bytes((a - b) & 255 for a, b in zip(l, prevu)), l
+        png = b"\x89PNG\r\n\x1a\n" + bloc(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0)) + bloc(b"IDAT", zlib.compress(brut)) + bloc(b"IEND", b"")
+        self.assertEqual([bytes(l) for l in relief.lire_png(png)], lignes)
+        with self.assertRaises(ValueError): relief.lire_png(b"<html>")
+
+
+class Recherche(unittest.TestCase):
+    def test_partout(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "operators.js").write_text('{"AFR": {"n": "Air France"}, "X": {"n": "?"}}')
+            f = serveur.Fiches(d)
+            def avions():
+                return [serveur.normaliser(b, "1090 UK") for b in (
+                    {"hex": "aaaaaa", "flight": "AFR12", "r": "F-GKXA", "t": "A320", "lat": 10, "lon": 3}, {"hex": "bbbbbb", "flight": "AFR1", "t": "A320", "lat": 50, "lon": 3},
+                    {"hex": "cccccc", "flight": "AFRIC", "desc": "AIRBUS A-320", "mach": .8})]
+            def trouver(q): return [a["hex"] for a in serveur.rechercher(avions(), q, [50, 3], f)["avions"]]
+            self.assertEqual(f.noms_compagnies(), {"AFR": "Air France"})
+            self.assertEqual(trouver("air france"), ["bbbbbb", "aaaaaa"])  # le plus proche d'abord
+            self.assertEqual(trouver("fgkxa"), ["aaaaaa"])
+            self.assertEqual(trouver("AFR1"), ["bbbbbb", "aaaaaa"])  # l'indicatif exact d'abord
+            self.assertEqual((trouver("a"), trouver("zzz"), trouver("cccc")), ([], [], ["cccccc"]))
+            self.assertEqual(serveur.rechercher(avions(), "afr", None, f, 1)["total"], 3)
 
 
 class Bases(unittest.TestCase):

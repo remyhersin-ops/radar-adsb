@@ -54,6 +54,10 @@ FICHIERS = {
     "/types.js": ("web/types.js", "text/javascript; charset=utf-8"),
     "/instruments.js": ("web/instruments.js", "text/javascript; charset=utf-8"),
     "/navigation.js": ("web/navigation.js", "text/javascript; charset=utf-8"),
+    "/calques.js": ("web/calques.js", "text/javascript; charset=utf-8"),
+    "/recherche.js": ("web/recherche.js", "text/javascript; charset=utf-8"),
+    "/favoris.js": ("web/favoris.js", "text/javascript; charset=utf-8"),
+    "/espaces.json": ("web/espaces.json", "application/json; charset=utf-8"),
     "/cockpit.js": ("web/cockpit.js", "text/javascript; charset=utf-8"),
     "/masse.js": ("web/masse.js", "text/javascript; charset=utf-8"),
     "/monde.js": ("web/monde.js", "text/javascript; charset=utf-8"),
@@ -389,9 +393,14 @@ class Fiches:
         for c in self.compagnies.values():
             if isinstance(c, dict) and isinstance(c.get("n"), str):
                 c["n"] = re.sub(r"\b(Uk|Us|Usa)\b", lambda m: m[0].upper(), c["n"])
+        self._noms = {k: c["n"] for k, c in self.compagnies.items() if re.fullmatch("[A-Z]{3}", k) and isinstance(c, dict) and isinstance(c.get("n"), str)}
         self.rares = self._lire_rares(Path(dossier) / "rares.csv")
         self._trajets = {}
         self._genres = {}
+
+    def noms_compagnies(self):
+        """{"AFR": "Air France"}, d'après les trois premières lettres de l'indicatif."""
+        return self._noms
 
     @staticmethod
     def _lire_rares(chemin):
@@ -582,6 +591,28 @@ class Fiches:
                 "radio": (compagnie.get("r") or None) if compagnie else None}
 
 
+def rechercher(avions, saisie, centre, fiches=None, maximum=12):
+    """Les avions en vol, partout, dont le vol, l'immatriculation, le type ou la compagnie correspond."""
+    q = saisie.strip().lower()
+    if len(q) < 2:
+        return {"total": 0, "avions": []}
+    compagnies = {c for c, n in fiches.noms_compagnies().items() if q in n.lower()} if fiches else set()
+    trouves = []
+    for a in avions:
+        vol, immat = (a["indicatif"] or "").lower(), (a["immat"] or "").lower()
+        exact = q in (vol, immat, immat.replace("-", ""), a["hex"], (a["type"] or "").lower())
+        compagnie = vol[:3].upper() in compagnies and vol[3:4].isdigit()
+        if exact or compagnie or any(q in x for x in (vol, immat, immat.replace("-", ""), (a["type"] or "").lower(), (a["modele"] or "").lower())) or a["hex"].startswith(q):
+            km = eloignement_km(a, centre)
+            trouves.append((not exact, not a["position_recente"], km is None, km or 0, a["hex"], a))
+    trouves.sort(key=lambda x: x[:5])
+    gardes = [x[5] for x in trouves[:maximum]]
+    for a in gardes:
+        a["tech"] = {}
+        a["remarquable"] = fiches.genre(a["hex"]) if fiches else None
+    return {"total": len(trouves), "avions": gardes}
+
+
 def memoire_mo():
     try:
         lignes = Path("/proc/self/status").read_text().splitlines()
@@ -662,6 +693,22 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                 self._json({**alleger(fusionner(sources), carte.get("centre"), rayon, demande.get("choisi", [""])[0], fiches,
                                       lire_vue(demande.get("vue", [""])[0])),
                             "qnh": carnet.qnh(time.time()) if carnet else None})
+            elif chemin == "/api/recherche":
+                self._json(rechercher(fusionner(sources)["avions"], parse_qs(suite).get("q", [""])[0][:40], carte.get("centre"), fiches))
+            elif fiches and chemin == "/api/compagnies":
+                self._json(fiches.noms_compagnies())
+            elif carnet and chemin == "/api/couloirs":
+                self._json(carnet.couloirs())
+            elif carnet and chemin == "/api/brouillage":
+                self._json(carnet.brouillage.resume(time.time()))
+            elif carnet and chemin == "/api/favoris":
+                self._json({"favoris": list(carnet.favoris.values())})
+            elif carnet and chemin == "/api/portee":
+                try:
+                    hauteur = int(parse_qs(suite)["hauteur"][0])
+                except (KeyError, ValueError):
+                    hauteur = 10
+                self._json(carnet.comparer_portee(min(200, max(1, hauteur))))
             elif chemin == "/api/station":
                 self._json(etat_station(sources, carnet))
             elif chemin.startswith(("/api/fiche/", "/api/trajet/")):
@@ -703,6 +750,28 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                 self._fichier(chemin)
             else:
                 self._introuvable()
+
+        def do_POST(self):
+            # Le type JSON est exigé : un autre site ouvert dans le navigateur ne peut pas l'envoyer à notre place.
+            try:
+                taille = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                taille = -1
+            self.close_connection = True
+            if not carnet or self.path != "/api/favoris":
+                self._introuvable()
+            elif self.headers.get_content_type() != "application/json" or not 0 < taille <= 2000:
+                self._repondre(400, b"Demande refus\xc3\xa9e", "text/plain; charset=utf-8")
+            else:
+                try:
+                    d = json.loads(self.rfile.read(taille))
+                    carnet.choisir_favori(d["genre"], d["cle"], d.get("nom"), d["oui"], time.time())
+                except (ValueError, KeyError, TypeError, AttributeError) as e:
+                    self._repondre(400, (str(e) if type(e) is ValueError else "favori non reconnu").encode(), "text/plain; charset=utf-8")
+                except sqlite3.Error:
+                    self._repondre(503, "Le carnet ne répond pas".encode(), "text/plain; charset=utf-8")
+                else:
+                    self._json({"favoris": list(carnet.favoris.values())})
 
         def _fichier(self, chemin):
             compact, corps, mime = contenus[chemin]
@@ -810,7 +879,7 @@ def main():
         carnet = None
         if config.get("dossier_donnees") and locale.get("url") and not args.demo:
             carnet = Carnet(Path(config["dossier_donnees"]) / "carnet.db", sources, fusionner, fiches,
-                            config.get("aeroport"), config.get("replay_jours", 7))
+                            config.get("aeroport"), config.get("replay_jours", 7), config.get("carte", {}).get("centre"))
         carte, racine = config.get("carte", {}), None
         if config.get("aeroport"):
             carte["aeroport"] = {c: config["aeroport"][c] for c in ("oaci", "altitude_ft", "pistes")}
@@ -845,7 +914,7 @@ def main():
         pass
     finally:
         if carnet:
-            carnet.ecrire(time.time())
+            carnet.ecrire(time.time(), fermer=True)
 
 
 if __name__ == "__main__":

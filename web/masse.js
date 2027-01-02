@@ -23,13 +23,18 @@ const Masse = (() => {
     carte.on("zoomend", () => { toile.style.visibility = ""; dessiner(); });
     carte.on("click", (e) => {
       if (document.body.classList.contains("pose")) return;
-      let pres = null, mieux = 22;
-      for (const [a, x, y] of places) {
-        const d = Math.hypot(x - e.containerPoint.x, y - e.containerPoint.y);
-        if (d < mieux) { mieux = d; pres = a; }
-      }
-      if (pres) choisir(pres.hex);
+      const a = pres(e.containerPoint);
+      if (a) choisir(a.hex);
     });
+  }
+  /* L'avion dessiné à cet endroit de la carte, ou null. */
+  function pres(p) {
+    let trouve = null, mieux = 22;
+    for (const [a, x, y] of places) {
+      const d = Math.hypot(x - p.x, y - p.y);
+      if (d < mieux) { mieux = d; trouve = a; }
+    }
+    return trouve;
   }
   /* Sépare les avions à dessiner en masse de ceux qui gardent un marqueur, et renvoie ces derniers. */
   function trier(liste) {
@@ -76,5 +81,5 @@ const Masse = (() => {
   function avancerTous() {
     if (avions.length && carte.getZoom() > 5 && performance.now() - dernier > 950) dessiner();
   }
-  return { trier, avancer: avancerTous };
+  return { trier, pres, avancer: avancerTous };
 })();
