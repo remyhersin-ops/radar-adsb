@@ -360,7 +360,7 @@ function ficheVol(corps, x) {
     const site = siteDuVol(x);
     if (site) Object.assign(ajouter(ajouter(z, "div", undefined, "actions"), "a", `Chercher ${arrivee ? "la provenance" : "la destination"} sur ${site[0]}`, "principal"), { href: site[1], target: "_blank", rel: "noreferrer" });
   }
-  mesures(ajouter(z, "dl", undefined, "mesures"), [[INTERROMPUE[x.sens] || (arrivee ? "Atterrissage" : "Décollage"), quand(x.t)], ["Piste", x.piste], ["Indicatif", x.indicatif || "Non reçu"]]);
+  mesures(ajouter(z, "dl", undefined, "mesures"), [[INTERROMPUE[x.sens] || (arrivee ? "Atterrissage" : "Décollage"), quand(x.t)], ["Piste", x.piste], ["Indicatif", x.indicatif || "Non reçu"], ...(x.numero ? [["Numéro de vol", x.numero]] : [])]);
   ajouter(z, "h3", "L’appareil");
   corps.prepend(z);
 }
@@ -456,6 +456,7 @@ async function pageAeroport() {
   let d;
   try { d = await lireJSON("/api/aeroport"); } catch { $("a-piste").textContent = "Données indisponibles."; return; }
   if (!d.aeroport) { $("a-piste").textContent = "Aucun aéroport configuré."; return; }
+  Tableau.poser($("a-horaires"), d.aeroport.oaci);
   const m = d.meteo, { nom: n, oaci, pistes } = d.aeroport, dernier = d.mouvements.find((x) => !(x.sens in INTERROMPUE));
   if ($("a-nom").dataset.oaci !== oaci) {
     $("a-nom").dataset.oaci = oaci;

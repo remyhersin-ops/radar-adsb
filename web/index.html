@@ -155,10 +155,11 @@
 </main>
 <main id="p-aeroport" class="page" hidden>
   <section class="panneau aero"><div id="a-rose"></div><div><h2 id="a-nom"></h2><p id="a-piste"></p><dl class="mesures" id="a-meteo"></dl><p id="a-metar"></p></div></section>
+  <section class="panneau vols" id="a-horaires" data-panne="1" hidden></section>
   <section class="panneau" id="a-tour"><h2>Vu de la tour <span>30 derniers jours</span></h2><div class="tour"><div><h3>Part de chaque piste</h3><div id="a-parts"></div><p id="a-parts-note"></p></div><div class="vols"><h3>Approches interrompues</h3><ul id="a-remises"></ul></div><div><h3>Changements de piste</h3><ul id="a-changements"></ul></div></div></section>
   <div class="tableaux">
-    <section class="panneau vols"><h2>Arrivées <span id="a-nba"></span></h2><ul id="a-arrivee"></ul></section>
-    <section class="panneau vols"><h2>Départs <span id="a-nbd"></span></h2><ul id="a-depart"></ul></section>
+    <section class="panneau vols"><h2>Arrivées captées <span id="a-nba"></span></h2><ul id="a-arrivee"></ul></section>
+    <section class="panneau vols"><h2>Départs captés <span id="a-nbd"></span></h2><ul id="a-depart"></ul></section>
   </div>
 </main>
 <div id="cockpit" role="dialog" aria-modal="true" aria-label="Cockpit" hidden>
@@ -213,6 +214,7 @@
 <script src="/recherche.js"></script>
 <script src="/favoris.js"></script>
 <script src="/calques.js"></script>
+<script src="/tableau.js"></script>
 <script src="/aeroport.js"></script>
 <script src="/app.js"></script>
 <script src="/pages.js"></script>
