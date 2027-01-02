@@ -99,6 +99,17 @@ class Divers(unittest.TestCase):
         self.assertEqual([(a["hex"], bool(a["tech"])) for a in r["avions"]], [("aaaaaa", True), ("bbbbbb", False), ("dddddd", True)])
         self.assertEqual((r["total"], [s["avions"] for s in r["sources"]]), (4, [1, 3]))
         self.assertEqual(len(serveur.alleger(trafic(), [50, 3], None, "")["avions"]), 4)
+        # Ailleurs dans le monde : ceux de la vue, en plus de l'antenne et de ce qui passe près de la maison.
+        loin = lambda vue: [a["hex"] for a in serveur.alleger(trafic(), [50, 3], 100, "", None, serveur.lire_vue(vue))["avions"]]
+        self.assertEqual(loin("53.5,-10,60,10"), ["aaaaaa", "bbbbbb", "dddddd"])
+        self.assertEqual(loin("20,-130,50,-60"), ["aaaaaa", "bbbbbb"])
+        for faux in ("", "1,2,3", "a,b,c,d", "nan,0,1,1"):
+            self.assertIsNone(serveur.lire_vue(faux))
+
+    def test_flux_mondial(self):
+        # Le décodeur ne doit écarter aucune position du flux agrégé : la moitié du tour de la Terre fait 10 800 milles.
+        service = (serveur.RACINE / "radar-readsb.service").read_text()
+        self.assertGreater(int(service.split("--max-range=")[1].split()[0]), 10800)
 
 
 class Memoire(unittest.TestCase):
@@ -683,6 +694,17 @@ class Reseau(unittest.TestCase):
                     ["openssl", "x509", "-noout", "-startdate", "-enddate", "-in", f], capture_output=True, text=True).stdout.splitlines())
                 self.assertLessEqual(fin - debut, 825 * 86400)
 
+    def test_pistes(self):
+        pistes = {t[0]: t for t in json.loads((serveur.RACINE / "web/pistes.json").read_text()) if t[0]}
+        _, _, la, lo, rang, liste = pistes["LFQQ"]
+        self.assertEqual((rang, [p[:2] for p in liste]), (0, [["01", "19"], ["08", "26"]]))
+        # La piste 08/26 tombe sur les seuils connus par ailleurs dans la configuration.
+        seuils = json.loads((serveur.RACINE / "config.exemple.json").read_text())["aeroport"]["pistes"][0]
+        for k, s in zip((2, 4), seuils):
+            self.assertAlmostEqual(la + liste[1][k] / 1e5, s["seuil"][0], 3)
+            self.assertAlmostEqual(lo + liste[1][k + 1] / 1e5, s["seuil"][1], 3)
+        self.assertTrue({"KJFK", "RJTT", "YSSY", "FACT", "SBGR"} <= set(pistes))
+
     def test_http(self):
         s = serveur.creer_serveur("127.0.0.1", 0, [serveur.SourceDemo(EXEMPLE)], {})
         threading.Thread(target=s.serve_forever, daemon=True).start()
@@ -690,6 +712,15 @@ class Reseau(unittest.TestCase):
         base = f"http://127.0.0.1:{s.server_port}"
         self.assertEqual(len(json.load(lire(base + "/api/avions"))["avions"]), 11)
         self.assertEqual(lire(base + "/icone.png").read(4), b"\x89PNG")
+        # Le fond de carte et les pistes, lourds, ne sont renvoyés que s'ils ont changé.
+        for nom in ("fond", "pistes"):
+            r = lire(urllib.request.Request(f"{base}/{nom}.json", headers={"Accept-Encoding": "gzip"}))
+            brut = gzip.decompress(r.read())
+            self.assertEqual(brut, lire(f"{base}/{nom}.json").read())
+            self.assertEqual(brut, (serveur.RACINE / "web" / f"{nom}.json").read_bytes())
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                lire(urllib.request.Request(f"{base}/{nom}.json", headers={"If-None-Match": r.headers["ETag"]}))
+            self.assertEqual(e.exception.code, 304)
         sortie = io.StringIO()
         with contextlib.redirect_stderr(sortie):  # un navigateur qui coupe ne laisse pas de trace
             c = socket.create_connection(("127.0.0.1", s.server_port))

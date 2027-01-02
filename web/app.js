@@ -22,7 +22,7 @@ appliquerTheme(document.documentElement.dataset.theme || "");
 let tri = { cle: "km", sens: 1 }, suivi = false, page = "carte";
 let auto = true;
 /* `maison` : centre configuré, près de l'antenne. `centre` : le point d'où partent les distances, la maison ou moi. */
-let carte, maison = null, centre = null, portee = 100, choisi = null, tous = [], lieux = [], anneaux, cercles = true, cadree = true;
+let carte, maison = null, centre = null, portee = 100, choisi = null, tous = [], anneaux, cercles = true, cadree = true;
 const marqueurs = new Map();
 const lignes = new Map();
 
@@ -76,7 +76,9 @@ const FILTRES = {
 };
 /* La portée choisie masque ce qui est plus loin. Sans position, seul ce que l'antenne locale reçoit est gardé. */
 const limite = () => $("portee").value === "tout" ? Infinity : portee;
-const aPortee = (a) => a.km === null ? a.source === "locale" || limite() === Infinity : a.km <= limite();
+/* Quand on part voir ailleurs, en dézoomant ou en s'éloignant de chez soi, la portée ne cache plus rien. */
+const ailleurs = () => !cadree && (carte.getZoom() < 6 || (centre !== null && !carte.getBounds().pad(.5).contains(centre)));
+const aPortee = (a) => a.km === null ? a.source === "locale" || limite() === Infinity : a.km <= limite() || ailleurs();
 function garde(a) {
   if (a.hex !== choisi && !aPortee(a)) return false;
   const f = $("filtre").value;
@@ -189,7 +191,7 @@ function cadrer(km) {
     cadree = true;
   }
   dessinerCercles();
-  placerLieux();
+  Monde.placer();
 }
 function choisirPortee(v) {
   cadrer(v === "tout" ? PORTEES.at(-1) : +v);
@@ -197,17 +199,6 @@ function choisirPortee(v) {
   if (a && !aPortee(a)) { choisi = null; auto = true; }
   afficher();
   actualiser(true);
-}
-/* Les noms de lieux qui se chevauchent sont masqués, les grandes villes passent d'abord. */
-function placerLieux() {
-  const details = carte.getZoom() >= 7.4, pris = [];
-  const items = lieux.map((m) => ({ m, e: m.getElement(), p: carte.latLngToContainerPoint(m.getLatLng()), l: m.getElement().firstElementChild.offsetWidth }));
-  for (const { m, e, p, l } of items) {
-    const r = [p.x, p.y - 7, l + 4, 14];
-    const ok = (m.grande || details) && !pris.some((o) => r[0] < o[0] + o[2] && r[0] + r[2] > o[0] && r[1] < o[1] + o[3] && r[1] + r[3] > o[1]);
-    e.style.visibility = ok ? "" : "hidden";
-    if (ok) pris.push(r);
-  }
 }
 function dessinerCercles() {
   anneaux.clearLayers();
@@ -441,6 +432,7 @@ function mouvement() {
       if (t.length) m.vecteur.setLatLngs([p, avancer({ ...a, lat: p[0], lon: p[1] }, 60 * $("vecteurs").value)]);
       if (a.hex === choisi && a.vario_ft_min && a.altitude_ft !== null) $("f-ecran").innerHTML = Instruments.dessiner({ ...a, altitude_ft: lue(a) + a.vario_ft_min / 60 * s });
     }
+    Masse.avancer();
     Trace.avancer();
   }
   setTimeout(mouvement, marqueurs.size > 80 ? 1000 : 250);
@@ -487,9 +479,10 @@ function liste(visibles) {
 function dessinerCarte(poses = tous.filter((a) => a.position_recente && garde(a))) {
   const cadre = carte.getBounds().pad(.15);
   const dessines = poses.filter((a) => cadre.contains([a.lat, a.lon]));
-  const hexs = new Set(dessines.map((a) => a.hex));
+  const seuls = Masse.trier(dessines);
+  const hexs = new Set(seuls.map((a) => a.hex));
   for (const hex of [...marqueurs.keys()]) if (!hexs.has(hex)) retirer(hex);
-  dessines.forEach(dessiner);
+  seuls.forEach(dessiner);
   placerEtiquettes();
 }
 /* Sur téléphone, les filtres sont repliés : le bouton dit combien sont actifs, pour ne pas chercher des avions masqués. */
@@ -650,8 +643,14 @@ async function lireJSON(url) {
    puis on trie ici : ma position ne quitte pas l'appareil. */
 function adresseAvions() {
   const p = new URLSearchParams();
-  if (maison && limite() !== Infinity) {
-    const km = Math.max(50, limite()) + 2;
+  const large = ailleurs() || limite() === Infinity;
+  if (large) {
+    // Loin de chez soi, seuls les avions de la vue sont demandés, arrondis au degré.
+    const v = carte.getBounds().pad(.15);
+    p.set("vue", [Math.floor(v.getSouth()), Math.floor(v.getWest()), Math.ceil(v.getNorth()), Math.ceil(v.getEast())].join());
+  }
+  if (maison) {
+    const km = large ? 100 : Math.max(50, limite()) + 2;
     p.set("rayon", centre === maison ? km : Math.ceil((km + carte.distance(maison, centre) / 1000) / 50) * 50);
   }
   if (choisi) p.set("choisi", choisi);
@@ -689,21 +688,8 @@ async function actualiser(unique) {
       else if (page === "station") await station().catch(() => {});
     }
   }
-  if (unique !== true) setTimeout(actualiser, 2000);
-}
-
-async function fond() {
-  const f = await lireJSON("/fond.json");
-  L.polygon(f.terres, { className: "terre", interactive: false, smoothFactor: .6, pane: "tilePane" }).addTo(carte);
-  L.polyline(f.frontieres, { className: "frontiere", interactive: false, pane: "tilePane" }).addTo(carte);
-  carte.attributionControl.addAttribution("Fond Natural Earth");
-  for (const [noms, classe, grande] of [[f.villes, "lieu", true], [f.aeroports, "lieu aeroport"], [f.bourgs, "lieu"]])
-    for (const [n, la, lo] of noms) {
-      const m = texteCarte([la, lo], classe, n).addTo(carte);
-      m.grande = grande;
-      lieux.push(m);
-    }
-  placerLieux();
+  // Une vue large porte des centaines d'avions, qui n'y bougent presque pas.
+  if (unique !== true) setTimeout(actualiser, carte.getZoom() < 6 ? 5000 : 2000);
 }
 
 async function demarrer() {
@@ -723,25 +709,31 @@ async function demarrer() {
   // Sur grand écran la liste est ouverte, comme dans Flight Control.
   $("trafic").open = innerWidth >= 900;
 
-  carte = L.map("carte", { zoomControl: false, zoomSnap: 0, zoomDelta: .5, minZoom: 5, maxZoom: 13, wheelPxPerZoomLevel: 120 });
+  carte = L.map("carte", { zoomControl: false, zoomSnap: 0, zoomDelta: .5, minZoom: 0, maxZoom: 16, wheelPxPerZoomLevel: 120 });
   carte.attributionControl.setPrefix(false);
   carte.createPane("lieux").style.zIndex = 450;
   carte.getPane("lieux").style.pointerEvents = "none";
   carte.setView(centre || [50, 3], 7);
   anneaux = L.layerGroup().addTo(carte);
+  Monde.demarrer();
   cadrer(portee);
   Repere.demarrer(c.adresse_sure);
   let taille;
-  new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
+  new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); Monde.borner(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
   // Un zoom ou un déplacement à la main change la vue, pas la portée choisie.
   carte.on("zoomstart dragstart", () => { cadree = false; });
-  carte.on("zoomend", placerLieux);
-  carte.on("moveend", () => dessinerCarte());
+  let arret;
+  carte.on("moveend", () => {
+    dessinerCarte();
+    clearTimeout(arret);
+    if (page === "carte" && (ailleurs() || limite() === Infinity)) arret = setTimeout(() => actualiser(true), 250);
+  });
   $("portee").onchange = (e) => choisirPortee(e.target.value);
   $("vecteurs").onchange = $("filtre").onchange = $("couleurs").onchange = $("recherche").oninput = afficher;
   $("plus").onclick = () => carte.zoomIn();
   $("moins").onclick = () => carte.zoomOut();
-  $("centrer").onclick = () => centre ? cadrer(portee) : null;
+  $("centrer").onclick = () => { if (centre) { cadrer(portee); afficher(); } };
+  $("monde").onclick = Monde.voir;
   $("cercles").onclick = (e) => { cercles = !cercles; e.currentTarget.setAttribute("aria-pressed", cercles); dessinerCercles(); };
   reglerAltitudes();
   $("replier").onclick = () => { const oui = document.querySelector(".cadre").classList.toggle("deplie"); $("replier").setAttribute("aria-expanded", oui); };
@@ -752,7 +744,6 @@ async function demarrer() {
     afficher();
   };
   for (const k of PAGES) $("o-" + k).onclick = () => ouvrir(k);
-  fond().catch(() => {});
   actualiser();
   mouvement();
 }

@@ -58,6 +58,7 @@
         <button id="plus" type="button" aria-label="Zoom avant">+</button>
         <button id="moins" type="button" aria-label="Zoom arrière">−</button>
         <button id="centrer" type="button" aria-label="Recentrer" title="Recentrer">⌖</button>
+        <button id="monde" type="button" aria-label="Voir le monde entier" title="Voir le monde entier"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><ellipse cx="10" cy="10" rx="3.2" ry="7.5"/><path d="M2.5 10h15M3.7 6h12.6M3.7 14h12.6"/></svg></button>
         <button id="cercles" type="button" aria-label="Cercles de distance" title="Cercles de distance" aria-pressed="true">◎</button>
       </div>
       <p id="couverture"></p>
@@ -111,7 +112,7 @@
       <p>Chaque famille d’appareils a sa silhouette, dont la taille suit celle du vrai avion. À côté :</p>
       <ul id="insignes"></ul>
       <p>FL 350 veut dire niveau de vol 350, soit 35 000 pieds. Sous 5 000 pieds et près de Lesquin, l’altitude est corrigée avec la pression du jour.</p>
-      <p>Le trait devant un avion montre où il sera dans le délai choisi, à vitesse et cap constants. Le trait de couleur derrière l’avion choisi montre son chemin. Fond de carte schématique, non destiné à la navigation.</p>
+      <p>Le trait devant un avion montre où il sera dans le délai choisi, à vitesse et cap constants. Le trait de couleur derrière l’avion choisi montre son chemin. En zoomant près d’un aéroport, ses pistes apparaissent : gris pour une piste en dur, vert pour l’herbe ou la terre. Fond de carte schématique, non destiné à la navigation.</p>
     </details>
   </aside>
 </main>
@@ -173,6 +174,8 @@
 <script src="/photos.js"></script>
 <script src="/repere.js"></script>
 <script src="/trace.js"></script>
+<script src="/monde.js"></script>
+<script src="/masse.js"></script>
 <script src="/app.js"></script>
 <script src="/pages.js"></script>
 </body>
