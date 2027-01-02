@@ -729,7 +729,7 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                 if a is None:
                     self._introuvable()
                 elif m[2] == "/tableau":
-                    self._json({"fuseau": a["fuseau"], "ici": {"code": a["iata"] or a["oaci"], "ville": VILLES.get(a["ville"], a["ville"]), "oaci": a["oaci"]}, **horaires.tableau((a["iata"], a["oaci"]), time.time(), fusionner(sources)["avions"], bool(parse_qs(suite).get("passe")))}
+                    self._json({"fuseau": a["fuseau"], "ici": {"code": a["iata"] or a["oaci"], "ville": VILLES.get(a["ville"], a["ville"]), "oaci": a["oaci"]}, **horaires.tableau((a["iata"], a["oaci"]), time.time(), fusionner(sources)["avions"])}
                                if horaires else {"etat": "absent"})
                 elif m[2] == "/ponctualite":
                     self._json(ponctuels.resume((a["iata"], a["oaci"]), time.time()) if ponctuels else {"depuis": None})
