@@ -30,6 +30,7 @@ sudo radar-homeassistant configurer
 
 La commande demande l'adresse de Home Assistant et un jeton d'accès longue durée, puis vérifie. Un jeton donne tous les droits de son compte : crée pour le radar un utilisateur sans droits d'administration.
 Le jeton reste dans `/etc/radar-adsb/homeassistant.json`, lisible par root et par l'application seulement. Le radar lit l'état des capteurs toutes les 2 minutes et ne demande rien à Flightradar24.
+Une marque verte signale les vols captés par l'antenne. À l'aéroport surveillé, les atterrissages et décollages captés mais absents du tableau s'y ajoutent en violet pendant 3 heures.
 `sudo radar-homeassistant etat` montre les aéroports trouvés, `supprimer` oublie l'accès.
 
 ## Ce que montrent les pages

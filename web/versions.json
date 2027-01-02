@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.3",
+    "date": "2027-01-02",
+    "nouveautes": [
+      "Tableau des vols : heure réelle de décollage, et marque verte quand ton antenne a capté l’avion, même s’il est déjà reparti",
+      "Lesquin : les atterrissages et décollages captés mais absents du tableau y figurent aussi, en violet"
+    ]
+  },
+  {
     "version": "1.2",
     "date": "2027-01-02",
     "nouveautes": [

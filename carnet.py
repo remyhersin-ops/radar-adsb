@@ -693,6 +693,11 @@ class Carnet:
         x = self._lire(f"SELECT {','.join(CHAMPS)} FROM avions WHERE hex=?", code)
         return dict(zip(CHAMPS, x[0])) if x else None
 
+    def entendus(self, depuis):
+        """(hex, indicatif, immatriculation, instant) des avions entendus par l'antenne depuis cet instant."""
+        return self._lire("SELECT hex, indicatif, immat, derniere FROM avions WHERE derniere>=? "
+                          "UNION SELECT hex, indicatif, immat, t FROM mouvements WHERE t>=?", int(depuis), int(depuis))
+
     def jours_de(self, code):
         """Les jours où l'avion est passé, du plus ancien au plus récent."""
         return [j for j, in self._lire("SELECT jour FROM vus WHERE hex=? ORDER BY jour", code)]
@@ -852,19 +857,31 @@ class Carnet:
             f"SELECT {','.join(cles)} FROM mouvements WHERE t>=? ORDER BY t DESC", int(t) - 86400)]
         tour = self.tour(t)
         for m in mouvements + tour["remises"]:
-            # Le trajet n'est pas écrit dans la base : il est vérifié à chaque lecture.
-            sens = "depart" if m["sens"] == "depart" else "arrivee"
-            # Le tableau du jour est plus sûr qu'un trajet publié, parfois ancien.
-            vol = self.horaires.passage(sens, m["indicatif"], m["immat"], m["t"]) if self.horaires else None
-            if vol and vol["ville"]:
-                m.update(trajet="connu", ici=self.code_ici or a.oaci, code=vol["code"], ville=vol["ville"], escale=vol["escale"], numero=vol["numero"])
-                continue
-            m["trajet"], etapes = self.fiches.trajet_aeroport(m["indicatif"], sens, a.oaci)
-            if etapes:
-                m["ici"], m["code"], m["ville"], m["escale"] = etapes[0]["code"], etapes[1]["code"], etapes[1]["ville"], etapes[1]["icao"]
+            self._dire_trajet(m)
         return {"aeroport": {"nom": a.nom, "oaci": a.oaci,
                              "pistes": [{"nom": p["nom"], "cap": round(p["cap"]), "seuil": p["seuil"], "km": round(p["km"], 2)} for p in a.pistes]},
                 "meteo": meteo, "mouvements": mouvements, **tour}
+
+    def passes(self, depuis):
+        """Les atterrissages et décollages captés depuis cet instant, avec leur trajet quand il est connu."""
+        cles = ("t", "sens", "hex", "indicatif", "immat", "type", "compagnie", "piste")
+        mouvements = [dict(zip(cles, x)) for x in self._lire(
+            f"SELECT {','.join(cles)} FROM mouvements WHERE t>=? AND sens IN ('arrivee','depart') ORDER BY t", int(depuis))]
+        for m in mouvements:
+            self._dire_trajet(m)
+        return mouvements
+
+    def _dire_trajet(self, m):
+        # Le trajet n'est pas écrit dans la base : il est vérifié à chaque lecture.
+        sens = "depart" if m["sens"] == "depart" else "arrivee"
+        # Le tableau du jour est plus sûr qu'un trajet publié, parfois ancien.
+        vol = self.horaires.passage(sens, m["indicatif"], m["immat"], m["t"]) if self.horaires else None
+        if vol and vol["ville"]:
+            m.update(trajet="connu", ici=self.code_ici or self.aeroport.oaci, code=vol["code"], ville=vol["ville"], escale=vol["escale"], numero=vol["numero"])
+            return
+        m["trajet"], etapes = self.fiches.trajet_aeroport(m["indicatif"], sens, self.aeroport.oaci)
+        if etapes:
+            m["ici"], m["code"], m["ville"], m["escale"] = etapes[0]["code"], etapes[1]["code"], etapes[1]["ville"], etapes[1]["icao"]
 
     def qnh(self, t):
         """La pression du dernier METAR, si elle est encore d'actualité."""
