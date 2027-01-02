@@ -213,7 +213,7 @@ const PageCarnet = (() => {
     const meilleur = d.jours.reduce((m, x) => x[1] > m[1] ? x : m), j = d.journal;
     ajouter(tete, "p", `${d.jours.length} jour${d.jours.length > 1 ? "s" : ""} d’écoute, ${nf(Math.round(d.jours.reduce((s, x) => s + x[1], 0) / d.jours.length))} avions par jour en moyenne. Meilleure journée : ${jour(meilleur[0])}, ${nf(meilleur[1])} avions.`);
     const t = ajouter(z, "div", undefined, "tuiles");
-    for (const [n, v] of [["Avions différents", d.avions], ["Nouveaux dans le carnet", d.nouveaux], ["Passages militaires", j.militaire || 0], ["Avions rares", j.rare || 0], ["Codes d’urgence", j.urgence || 0]]) { const e = ajouter(t, "div"); ajouter(e, "strong", nf(v)); ajouter(e, "span", n); }
+    for (const [n, v] of [["Avions différents", d.avions], ["Nouveaux dans le carnet", d.nouveaux], ["Passages militaires", j.militaire || 0], ["Avions rares", j.rare || 0], ["Codes d’urgence", j.urgence || 0], ["Passages de favoris", j.favori || 0], ["Vols inhabituels", j.inhabituel || 0]]) { const e = ajouter(t, "div"); ajouter(e, "strong", nf(v)); ajouter(e, "span", n); }
     const cartes = (titre, l, detail, badge) => {
       if (!l.length) return;
       ajouter(z, "h2", titre);
@@ -341,6 +341,7 @@ async function detail_(hex, vol) {
   d.onclick = (e) => { if (e.target === d) d.close(); };
   if (!d.open) d.showModal();
   poserPhoto(h, a, () => h.isConnected);
+  Favoris.boutons(ajouter(d.querySelector(".corps"), "div", undefined, "actions favoris"), { hex, immat: a.immat, indicatif: vol?.indicatif || c.indicatif || a.indicatif }, a.compagnie);
 }
 
 /* La page du vol chez FlightAware, ou l'historique de l'avion chez Flightradar24 quand l'indicatif manque. */
@@ -506,10 +507,11 @@ const CATEGORIES = {
   "Royal Navy Fleet Air Arm": "Royal Navy", "Other Navies": "Marine", Gunship: "Hélicoptère ou avion d’attaque",
 };
 let suiteJournal, genreJournal = "", evenements = [];
+const INHABITUELS = { cercles: "Tourne en rond", quadrillage: "Allers-retours parallèles" };
 const urgent = (e) => e.genre in URGENCES;
 function afficherJournal() {
   for (const b of document.querySelectorAll("[data-genre]")) b.setAttribute("aria-pressed", b.dataset.genre === genreJournal);
-  const l = evenements.filter((e) => !genreJournal || (genreJournal === "urgence" ? urgent(e) : e.genre === genreJournal));
+  const l = evenements.filter((e) => !genreJournal || (genreJournal === "urgence" ? urgent(e) : genreJournal === "inhabituel" ? e.genre in INHABITUELS : e.genre === genreJournal));
   const jours = new Map();
   for (const e of l) { const j = minuit(e.debut); if (!jours.has(j)) jours.set(j, []); jours.get(j).push(e); }
   $("j-jours").replaceChildren(...[...jours].map(([j, x]) => {
@@ -525,14 +527,14 @@ function afficherJournal() {
       const c = ajouter(b, "span"), t = ajouter(c, "b");
       t.innerHTML = Avions.drapeau(Avions.pays(e)) + Avions.insigne({ hex: e.hex, remarquable: e.genre === "militaire" && "militaire" });
       ajouter(t, "span", e.indicatif || e.immat || e.hex.toUpperCase());
-      ajouter(c, "small", [e.modele || e.type, e.exploitant, urgent(e) ? URGENCES[e.genre] : CATEGORIES[e.categorie]].filter(Boolean).join(" · ") || "Appareil inconnu");
+      ajouter(c, "small", [e.modele || e.type, e.exploitant, urgent(e) ? URGENCES[e.genre] : INHABITUELS[e.genre] || CATEGORIES[e.categorie]].filter(Boolean).join(" · ") || "Appareil inconnu");
       ajouter(c, "small", [e.km_min === null ? "" : `au plus près ${nf(e.km_min, " km")}`, e.altitude === null ? "" : nf(e.altitude, " ft"), e.fin - e.debut >= 60 ? `suivi ${Math.round((e.fin - e.debut) / 60)} min` : "", e.source === "locale" ? "" : `via ${e.source}`].filter(Boolean).join(" · "));
-      ajouter(b, "em", urgent(e) ? e.genre : e.genre === "rare" ? "Rare" : "Militaire", urgent(e) ? "urgence" : e.genre);
+      ajouter(b, "em", urgent(e) ? e.genre : { rare: "Rare", militaire: "Militaire", favori: "Favori" }[e.genre] || "Inhabituel", urgent(e) ? "urgence" : e.genre in INHABITUELS ? "inhabituel" : e.genre);
       b.onclick = () => detail_(e.hex);
     }
     return s;
   }));
-  if (!l.length) ajouter($("j-jours"), "p", evenements.length ? "Rien de ce genre pour l’instant." : "Rien à signaler pour l’instant. Les avions rares, les militaires et les codes d’urgence s’inscriront ici.", "vide");
+  if (!l.length) ajouter($("j-jours"), "p", evenements.length ? "Rien de ce genre pour l’instant." : "Rien à signaler pour l’instant. Les avions rares, les militaires, tes favoris, les vols inhabituels et les codes d’urgence s’inscriront ici.", "vide");
 }
 for (const b of document.querySelectorAll("[data-genre]")) b.onclick = () => { genreJournal = b.dataset.genre; afficherJournal(); };
 async function pageJournal() {
@@ -543,6 +545,6 @@ async function pageJournal() {
   let d;
   try { d = await lireJSON("/api/journal"); } catch { $("j-note").textContent = "Journal indisponible."; return; }
   evenements = d.evenements;
-  $("j-note").textContent = "Militaires et avions rares captés par ton antenne, codes 7500, 7600 et 7700 de toutes les sources. Conservé un an. Liste des avions rares : plane-alert-db.";
+  $("j-note").textContent = "Militaires, avions rares, favoris et vols inhabituels captés par ton antenne, codes 7500, 7600 et 7700 de toutes les sources. Inhabituel : deux tours complets en 20 minutes, ou cinq lignes parallèles, au-dessus de 1 500 ft et hors planeurs. Conservé un an. Liste des avions rares : plane-alert-db.";
   afficherJournal();
 }

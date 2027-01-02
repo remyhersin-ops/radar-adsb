@@ -125,5 +125,5 @@ const Monde = (() => {
     }
     if (axes.length) L.polyline(axes, { className: "bande-axe", interactive: false, pane: "pistes", smoothFactor: 0 }).addTo(pistes);
   }
-  return { demarrer, placer, borner, voir };
+  return { demarrer, placer, borner, voir, decoder };
 })();

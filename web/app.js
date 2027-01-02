@@ -73,6 +73,7 @@ const FILTRES = {
   proche: (a) => a.km !== null && a.km < 15,
   sol: (a) => a.au_sol,
   militaire: (a) => a.remarquable === "militaire",
+  favori: (a) => Favoris.est(a),
   urgence,
 };
 /* La portée choisie masque ce qui est plus loin. Sans position, seul ce que l'antenne locale reçoit est gardé. */
@@ -85,13 +86,14 @@ function garde(a) {
   const f = $("filtre").value;
   if (f.startsWith("source:")) { if (![a.source, ...(a.aussi || [])].includes(f.slice(7))) return false; }
   else if (!(FILTRES[f] ? FILTRES[f](a) : a.classe === f)) return false;
+  if (!Recherche.garde(a)) return false;
   const min = +$("alt-min").value, max = +$("alt-max").value;
   if (min > 0 || max < 45000) {
     const ft = a.au_sol ? 0 : a.altitude_ft;
     if (ft === null || ft < min || (max < 45000 && ft > max)) return false;
   }
   const q = $("recherche").value.trim().toLowerCase();
-  return !q || [a.indicatif, a.immat, a.hex, a.type, a.modele].join(" ").toLowerCase().includes(q);
+  return !q || Recherche.correspond(a, q);
 }
 
 /* Carte */
@@ -161,7 +163,7 @@ function placerEtiquettes() {
   const silhouettes = pris.slice();
   // Les boutons et le compteur posés sur la carte sont aussi des obstacles.
   const cadre = $("carte").getBoundingClientRect();
-  for (const o of document.querySelectorAll(".outils, #couverture, #carte .leaflet-control-attribution")) {
+  for (const o of document.querySelectorAll(".outils, #couverture, #legende-calques, #carte .leaflet-control-attribution")) {
     const b = o.getBoundingClientRect();
     if (b.width) pris.push([b.left - cadre.left, b.top - cadre.top, b.width, b.height]);
   }
@@ -365,6 +367,7 @@ function fiche() {
     for (const [n, u] of sites) Object.assign(ajouter(act, "a", n), { href: u, target: "_blank", rel: "noreferrer" });
   }
   if ($("suivre")) { $("suivre").textContent = suivi ? "Suivi en cours" : "Suivre"; $("suivre").setAttribute("aria-pressed", suivi); }
+  Favoris.boutons($("f-favoris"), a, plus.compagnie);
   identite(a, plus);
   const t = a.tech;
   const tech = [
@@ -491,11 +494,13 @@ function dessinerCarte(poses = tous.filter((a) => a.position_recente && garde(a)
 }
 /* Sur téléphone, les filtres sont repliés : le bouton dit combien sont actifs, pour ne pas chercher des avions masqués. */
 function compterFiltres() {
-  const n = ($("filtre").value !== "tous") + !$("alt-tout").hidden;
+  const n = ($("filtre").value !== "tous") + !$("alt-tout").hidden + Recherche.actifs();
+  $("effacer").hidden = !n;
   $("replier").textContent = n ? `Filtres (${n})` : "Filtres";
   $("replier").classList.toggle("actif", n > 0);
 }
 function afficher() {
+  Recherche.actualiserListes();
   compterFiltres();
   if (!Cockpit.ouvert && !tous.some((a) => a.hex === choisi)) { choisi = null; auto = true; }
   if (auto) {
@@ -551,12 +556,12 @@ function ouvrir(p) {
   $("replay").hidden = p !== "replay";
   if (p !== "journal") clearTimeout(suiteJournal);
   if (avant === "replay" || p === "replay") { tous = []; choisi = null; auto = true; Replay.fermer(); }
-  if (surCarte) carte.invalidateSize();
+  if (surCarte) { carte.invalidateSize(); Calques.page(); }
   if (p === "replay") Replay.ouvrir();
   else if (p === "carnet") PageCarnet.ouvrir();
   else if (p === "aeroport") pageAeroport();
   else if (p === "journal") pageJournal();
-  else if (p === "station") { station().catch(() => {}); records(); }
+  else if (p === "station") { station().catch(() => {}); Calques.station(); records(); versions().catch(() => {}); }
   else { afficher(); actualiser(true); }
 }
 const POINTS = ["Nord", "Nord-est", "Est", "Sud-est", "Sud", "Sud-ouest", "Ouest", "Nord-ouest"];
@@ -595,6 +600,25 @@ async function station() {
     ["Mémoire", nf(d.memoire_mo, " Mo")],
     ["En marche", d.marche_s === null ? "–" : j ? `${j} j ${h % 24} h` : h ? `${h} h` : `${Math.floor(d.marche_s / 60)} min`],
   ]);
+}
+
+/* La liste vient du serveur à chaque ouverture : si la page chargée est plus ancienne, on propose de la recharger. */
+let versionPage = null;
+async function versions() {
+  const liste = await lireJSON("/versions.json"), v = liste[0];
+  const jour = (d) => new Date(d + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }).replace(/^1 /, "1er ");
+  const ancienne = versionPage !== null && versionPage !== v.version;
+  $("st-version").textContent = `Version ${v.version}`;
+  $("st-date").textContent = ancienne ? `Installée sur la machine. Cette page affiche encore la version ${versionPage}.` : `Du ${jour(v.date)}`;
+  $("st-recharger").hidden = !ancienne;
+  $("st-recharger").firstElementChild.onclick = () => location.reload();
+  const bloc = $("st-nouveautes");
+  bloc.replaceChildren();
+  for (const x of liste) {
+    if (liste.length > 1) ajouter(bloc, "h3", `Version ${x.version}, ${jour(x.date)}`);
+    const ul = ajouter(bloc, "ul");
+    for (const n of x.nouveautes) ajouter(ul, "li", n);
+  }
 }
 
 /* La sauvegarde passe chaque nuit : au-delà de 36 h sans réussite, il y a un problème. */
@@ -703,6 +727,7 @@ async function demarrer() {
   try { c = await lireJSON("/api/config"); }
   catch { etat("coupee", "Hors ligne", "Application injoignable, nouvel essai…"); setTimeout(demarrer, 3000); return; }
   centre = maison = c.centre || null;
+  versionPage = c.version;
   if (c.adresse_sure) { $("st-sure").hidden = false; $("st-adresse").href = c.adresse_sure; }
   portee = c.portee_km || 100;
   if (!PORTEES.includes(portee)) PORTEES.push(portee);
@@ -726,6 +751,9 @@ async function demarrer() {
   Approche.regler(c.aeroport);
   Cockpit.demarrer();
   Repere.demarrer(c.adresse_sure);
+  Recherche.demarrer();
+  Favoris.charger();
+  Calques.demarrer(c.espaces);
   let taille;
   new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); Monde.borner(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
   // Un zoom ou un déplacement à la main change la vue, pas la portée choisie.
@@ -737,7 +765,8 @@ async function demarrer() {
     if (page === "carte" && (ailleurs() || limite() === Infinity)) arret = setTimeout(() => actualiser(true), 250);
   });
   $("portee").onchange = (e) => choisirPortee(e.target.value);
-  $("vecteurs").onchange = $("filtre").onchange = $("couleurs").onchange = $("recherche").oninput = afficher;
+  $("vecteurs").onchange = $("filtre").onchange = $("couleurs").onchange = afficher;
+  $("effacer").onclick = () => { $("filtre").value = "tous"; Recherche.effacer(); $("alt-tout").click(); };
   $("plus").onclick = () => carte.zoomIn();
   $("moins").onclick = () => carte.zoomOut();
   $("centrer").onclick = () => { if (centre) { cadrer(portee); afficher(); } };

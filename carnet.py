@@ -14,6 +14,9 @@ import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
+import calques
+import relief
+
 PAS_S = 5             # rythme d'observation
 IMAGE_S = 10          # une image du trafic pour le replay
 ECRITURE_S = 60
@@ -26,6 +29,10 @@ JOURNAL_JOURS = 365
 COMPLETER_S = 15 * 60  # un indicatif entendu dans ce délai appartient encore au même décollage ou atterrissage
 FINALE_S = 4 * 60      # une remontée dans ce délai après une approche est une remise de gaz, pas un nouveau vol
 TRACE_S = 3600
+CHALEUR_MOIS = 3       # mois de couloirs gardés, mois en cours compris
+PORTEE_JOURS = 30
+BROUILLAGE_S = 30
+FAVORIS_MAX = 200
 VOL = re.compile(r"^[A-Z]{3}\d")
 
 SCHEMA = """
@@ -42,6 +49,10 @@ CREATE INDEX IF NOT EXISTS mouvements_t ON mouvements(t);
 CREATE TABLE IF NOT EXISTS journal(hex TEXT, genre TEXT, debut INT, fin INT, indicatif TEXT, immat TEXT, type TEXT,
   modele TEXT, exploitant TEXT, categorie TEXT, source TEXT, km_min REAL, altitude INT, PRIMARY KEY(hex, genre, debut));
 CREATE INDEX IF NOT EXISTS journal_debut ON journal(debut);
+CREATE TABLE IF NOT EXISTS favoris(genre TEXT, cle TEXT, nom TEXT, depuis INT, PRIMARY KEY(genre, cle));
+CREATE TABLE IF NOT EXISTS chaleur(mois TEXT, etage INT, x INT, y INT, n INT, PRIMARY KEY(mois, etage, x, y)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS portee(jour TEXT, niveau INT, azimut INT, km REAL, PRIMARY KEY(jour, niveau, azimut)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS brouillage(bloc INTEGER PRIMARY KEY, d BLOB);
 """
 CHAMPS = ("hex", "immat", "type", "modele", "compagnie", "indicatif", "militaire", "premiere", "derniere",
           "passages", "km_min", "alt_max")
@@ -126,9 +137,10 @@ class Aeroport:
 
 
 class Carnet:
-    def __init__(self, chemin, sources, fusionner, fiches, aeroport=None, jours=7):
+    def __init__(self, chemin, sources, fusionner, fiches, aeroport=None, jours=7, centre=None):
         self.chemin, self.sources, self.fusionner, self.fiches = str(chemin), sources, fusionner, fiches
-        self.jours = jours
+        self.jours, self.centre = jours, centre
+        self.relief = relief.Relief(centre, Path(chemin).parent)
         self.aeroport = Aeroport(aeroport) if aeroport else None
         self.meteo, self._meteo_a = None, None
         self._verrou = threading.Lock()
@@ -148,7 +160,13 @@ class Carnet:
             self._evenements = {(x[0], x[1]): dict(zip(EVENEMENT, x)) for x in db.execute(
                 f"SELECT {','.join(EVENEMENT)} FROM journal WHERE fin > (SELECT MAX(fin) FROM journal) - ? ORDER BY debut",
                 (PASSAGE_S,))}
+            self.favoris = {(g, c): {"genre": g, "cle": c, "nom": n, "depuis": d} for g, c, n, d in db.execute("SELECT * FROM favoris")}
+            self.brouillage = calques.Brouillage(db.execute("SELECT bloc, d FROM brouillage"))
+            # Première fois : les couloirs et la portée partent du replay déjà enregistré.
+            self._a_reprendre = not db.execute("SELECT 1 FROM portee LIMIT 1").fetchone()
         db.close()
+        self._chaleur, self._portee, self._cases = {}, {}, {}
+        self._maneges, self._brouillage_a, self._brouillage_ecrit_a = calques.Maneges(), 0, 0
         self._records_sales = set()
         self._evenements_sales, self._codes_urgence = set(), {}
         self._sans_indicatif, self._complements = {}, []
@@ -165,6 +183,7 @@ class Carnet:
         if self.aeroport:
             threading.Thread(target=self._boucle_meteo, daemon=True).start()
             threading.Thread(target=self._boucle_trajets, daemon=True).start()
+        threading.Thread(target=self.relief.boucle, daemon=True).start()
 
     def reprendre_jours(self):
         """Une seule fois : retrouve les jours de passage d'avant leur conservation, d'après le carnet et le replay."""
@@ -191,6 +210,8 @@ class Carnet:
             self.reprendre_jours()
         except Exception as e:  # nouvel essai au prochain démarrage
             print(f"jours de passage : {type(e).__name__} {e}", file=sys.stderr, flush=True)
+        if self._a_reprendre and self.centre:
+            threading.Thread(target=self._reprendre_calques, args=(time.time(),), daemon=True).start()
         while True:
             try:
                 self.observer(time.time())
@@ -200,6 +221,50 @@ class Carnet:
                     erreur = str(e)
                     print(f"carnet : {type(e).__name__} {e}", file=sys.stderr, flush=True)
             time.sleep(PAS_S)
+
+    def _reprendre_calques(self, fin):
+        try:
+            self.reprendre_calques(fin, .01)
+        except Exception as e:  # les calques se rempliront avec les prochains avions
+            print(f"calques : {type(e).__name__} {e}", file=sys.stderr, flush=True)
+
+    def reprendre_calques(self, fin, pause=0):
+        """Couloirs et portée d'après le replay, pour ne pas partir d'une carte vide."""
+        chaleur, portee, cases, avant = {}, {}, {}, {}
+        for (t,) in self._lire("SELECT t FROM images WHERE t<? ORDER BY t", int(fin)):
+            for (d,) in self._lire("SELECT d FROM images WHERE t=?", t):
+                cases = {c: x for c, x in cases.items() if t - x[1] < 600}
+                precedent, avant = avant, {}
+                for code, _, _, lat, lon, alt, *_ in json.loads(zlib.decompress(d)):
+                    if code[0] == "~" or not isinstance(alt, (int, float)):
+                        continue
+                    km = relief.TERRE_KM * math.radians(1) * math.hypot(lat - self.centre[0], (lon - self.centre[1]) * math.cos(math.radians((lat + self.centre[0]) / 2)))
+                    avant[code] = km
+                    if code in precedent:
+                        self._situer(code, lat, lon, alt, min(km, precedent[code]), t, chaleur, portee, cases)
+            time.sleep(pause)
+        with self._verrou:
+            self._ajouter_calques(chaleur, portee)
+
+    def _situer(self, code, lat, lon, alt, km, t, chaleur, portee, cases):
+        """Compte l'avion dans sa case s'il vient d'y entrer, et retient la plus grande distance dans sa direction."""
+        if km > PLAFONDS["loin"]:
+            return
+        jour, ici = jour_de(t), calques.case(lat, lon)
+        if cases.get(code, (None,))[0] != ici:
+            cle = jour[:7], calques.etage(alt), *ici
+            chaleur[cle] = chaleur.get(cle, 0) + 1
+        cases[code] = ici, t
+        n = calques.niveau(alt)
+        if n and self.centre:
+            cle = jour, n, int(calques.azimut(self.centre, lat, lon) // calques.PAS_AZIMUT) * calques.PAS_AZIMUT
+            portee[cle] = max(portee.get(cle, 0), round(km, 1))
+
+    def _ajouter_calques(self, chaleur, portee):
+        for c, n in chaleur.items():
+            self._chaleur[c] = self._chaleur.get(c, 0) + n
+        for c, km in portee.items():
+            self._portee[c] = max(self._portee.get(c, 0), km)
 
     def _boucle_meteo(self):
         while True:
@@ -268,6 +333,9 @@ class Carnet:
             self._consigner(avions if etat["etat"] == "connectee" else [], tous, t)
         if self.aeroport:
             self._surveiller(tous, t)
+        if t - self._brouillage_a >= BROUILLAGE_S:
+            self._brouillage_a = t
+            self.brouillage.noter(tous, t)
         if t - self._ecrit_a >= ECRITURE_S:
             self.ecrire(t)
 
@@ -295,6 +363,8 @@ class Carnet:
                 s["km"] = km if s["km"] is None else min(s["km"], km)
             if a["altitude_ft"] is not None:
                 s["alt"] = max(s["alt"] or 0, a["altitude_ft"])
+                if km is not None and avant["loin"] is not None and not a["au_sol"]:
+                    self._situer(code, a["lat"], a["lon"], a["altitude_ft"], min(km, avant["loin"]), t, self._chaleur, self._portee, self._cases)
             for nom, v in valeurs.items():
                 # Deux relevés de suite sont nécessaires : on garde le plus modeste des deux.
                 if v is None or avant[nom] is None:
@@ -305,9 +375,10 @@ class Carnet:
                     self._records_sales.add(nom)
         for code in [c for c, v in self._en_vue.items() if t - v["t"] > PASSAGE_S]:
             del self._en_vue[code]
+            self._cases.pop(code, None)
 
     def _consigner(self, locaux, tous, t):
-        """Journal : militaires et avions rares captés par l'antenne, codes d'urgence de toutes les sources."""
+        """Journal : ce que capte l'antenne (militaires, rares, favoris, vols inhabituels), et les codes d'urgence de toutes les sources."""
         for a in locaux:
             vue = self._en_vue.get(a["hex"])
             if vue is None or vue["t"] != t:  # pas entendu à l'instant, ou pas encore confirmé
@@ -316,6 +387,11 @@ class Carnet:
                 vue["remarquable"] = self.fiches.remarquable(a["hex"])
             if vue["remarquable"]:
                 self._tracer(a, *vue["remarquable"], t)
+            if self.favori(a):
+                self._tracer(a, "favori", None, t)
+            if manege := self._maneges.noter(a, t):
+                self._tracer(a, manege, None, t)
+        self._maneges.oublier(t)
         codes = {}
         for a in tous:
             if a["squawk"] in URGENCES and a["vu_s"] <= 20 and not a["hex"].startswith("~"):
@@ -327,6 +403,31 @@ class Carnet:
         self._codes_urgence = codes
         for cle in [c for c, e in self._evenements.items() if t - e["fin"] > PASSAGE_S and c not in self._evenements_sales]:
             del self._evenements[cle]
+
+    def favori(self, a):
+        return ("avion", a["hex"]) in self.favoris or bool(
+            a["indicatif"] and VOL.match(a["indicatif"]) and ("compagnie", a["indicatif"][:3]) in self.favoris)
+
+    def choisir_favori(self, genre, cle, nom, oui, t):
+        """Ajoute ou retire un favori. Écrit tout de suite : c'est un choix de l'utilisateur, pas une mesure."""
+        valable = {"avion": r"[0-9a-f]{6}", "compagnie": r"[A-Z]{3}"}.get(genre)
+        if not valable or not isinstance(cle, str) or not re.fullmatch(valable, cle) or not isinstance(oui, bool):
+            raise ValueError("favori non reconnu")
+        nom = " ".join(nom.split())[:60] if isinstance(nom, str) else ""
+        with self._verrou:
+            if oui and (genre, cle) not in self.favoris and len(self.favoris) >= FAVORIS_MAX:
+                raise ValueError(f"{FAVORIS_MAX} favoris au plus")
+            db = self._base()
+            try:
+                with db:
+                    if oui:
+                        db.execute("INSERT OR IGNORE INTO favoris VALUES(?,?,?,?)", (genre, cle, nom or cle, int(t)))
+                    else:
+                        db.execute("DELETE FROM favoris WHERE genre=? AND cle=?", (genre, cle))
+                favoris = {(g, c): {"genre": g, "cle": c, "nom": n, "depuis": d} for g, c, n, d in db.execute("SELECT * FROM favoris")}
+            finally:
+                db.close()
+            self.favoris = favoris
 
     def _tracer(self, a, genre, categorie, t):
         cle, km = (a["hex"], genre), a["distance_nm"] * KM if a["distance_nm"] is not None and a["position_recente"] else None
@@ -407,7 +508,7 @@ class Carnet:
             return True
         return monte
 
-    def ecrire(self, t):
+    def ecrire(self, t, fermer=False):
         with self._verrou:
             sales, self._sales = self._sales, {}
             images, self._images = self._images, []
@@ -418,10 +519,14 @@ class Carnet:
             records, self._records_sales = self._records_sales, set()
             evenements = {c: dict(self._evenements[c]) for c in self._evenements_sales}
             self._evenements_sales = set()
+            chaleur, self._chaleur = self._chaleur, {}
+            portee, self._portee = self._portee, {}
             self._ecrit_a = t
         try:
-            self._enregistrer(t, sales, images, mouvements, complements, requalifies, vus, records, evenements)
+            self._enregistrer(t, sales, images, mouvements, complements, requalifies, vus, records, evenements, chaleur, portee, fermer)
         except Exception:
+            with self._verrou:
+                self._ajouter_calques(chaleur, portee)
             self._reprendre(sales, images, mouvements, complements, requalifies, vus, records, evenements)
             raise
 
@@ -444,7 +549,7 @@ class Carnet:
             self._records_sales |= records
             self._evenements_sales |= {c for c in evenements if c in self._evenements}
 
-    def _enregistrer(self, t, sales, images, mouvements, complements, requalifies, vus, records, evenements):
+    def _enregistrer(self, t, sales, images, mouvements, complements, requalifies, vus, records, evenements, chaleur, portee, fermer):
         db = self._base()
         try:
             with db:
@@ -474,7 +579,19 @@ class Carnet:
                                (n, r["valeur"], r["hex"], r["indicatif"], r["type"], r["t"]))
                 db.executemany(f"INSERT OR REPLACE INTO journal({','.join(EVENEMENT)}) VALUES({','.join('?' * len(EVENEMENT))})",
                                [[e[c] for c in EVENEMENT] for e in evenements.values()])
+                db.executemany("INSERT INTO chaleur VALUES(?,?,?,?,?) ON CONFLICT DO UPDATE SET n=n+excluded.n",
+                               [(*c, n) for c, n in chaleur.items()])
+                db.executemany("INSERT INTO portee VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET km=MAX(km, excluded.km)",
+                               [(*c, km) for c, km in portee.items()])
+                if t - self._brouillage_ecrit_a >= 600 or fermer:
+                    db.executemany("INSERT OR REPLACE INTO brouillage VALUES(?,?)", self.brouillage.a_ecrire())
+                    db.execute("DELETE FROM brouillage WHERE bloc<=?", (int(t) // calques.BLOC_S - calques.BLOCS,))
+                    self._brouillage_ecrit_a = t
                 if self._purge != jour_de(t):
+                    db.execute("DELETE FROM portee WHERE jour<?", (jour_de(t - PORTEE_JOURS * 86400),))
+                    a, m = map(int, jour_de(t)[:7].split("-"))
+                    m = a * 12 + m - CHALEUR_MOIS
+                    db.execute("DELETE FROM chaleur WHERE mois<?", (f"{m // 12}-{m % 12 + 1:02}",))
                     db.execute("DELETE FROM journal WHERE debut<?", (int(t) - JOURNAL_JOURS * 86400,))
                     db.execute("DELETE FROM images WHERE t<?", (int(t) - self.jours * 86400,))
                     db.execute("DELETE FROM mouvements WHERE t<?", (int(t) - 90 * 86400,))
@@ -544,8 +661,26 @@ class Carnet:
                 f"SELECT {cartes}, COUNT(*) n FROM vus v JOIN avions a USING(hex) WHERE v.jour BETWEEN ? AND ? "
                 "GROUP BY a.hex HAVING n>1 ORDER BY n DESC, a.passages DESC LIMIT 6", mois + "-01", mois + "-31")],
             "compagnies": tete("compagnie"), "modeles": tete("type"),
-            "journal": dict(self._lire("SELECT CASE WHEN genre IN ('militaire','rare') THEN genre ELSE 'urgence' END, COUNT(*) "
+            "journal": dict(self._lire("SELECT CASE WHEN genre IN ('7500','7600','7700') THEN 'urgence' WHEN genre IN ('cercles','quadrillage') THEN 'inhabituel' ELSE genre END, COUNT(*) "
                                        "FROM journal WHERE debut>=? AND debut<? GROUP BY 1", debut, fin))}
+
+    def couloirs(self):
+        """[x, y, passages par étage] des cases survolées, sur les mois gardés."""
+        cases = {}
+        for e, x, y, n in self._lire("SELECT etage, x, y, SUM(n) FROM chaleur GROUP BY 1, 2, 3"):
+            cases.setdefault((x, y), [x, y, 0, 0, 0])[2 + e] = n
+        premier = self._lire("SELECT MIN(mois) FROM chaleur")[0][0]
+        return {"cote": calques.COTE, "etages": calques.ETAGES, "mois": CHALEUR_MOIS, "depuis": premier, "cases": list(cases.values())}
+
+    def comparer_portee(self, hauteur_m):
+        """Ce que l'antenne a capté de plus loin dans chaque direction, et ce que le relief permet."""
+        reel = {n: [None] * (360 // calques.PAS_AZIMUT) for n in calques.NIVEAUX}
+        for n, a, km in self._lire("SELECT niveau, azimut, MAX(km) FROM portee GROUP BY 1, 2"):
+            if n in reel:
+                reel[n][a // calques.PAS_AZIMUT] = km
+        return {"hauteur_m": hauteur_m, "sol_m": self.relief.sol[0] if self.relief.sol else None, "relief": self.relief.etat,
+                "centre": self.centre, "pas": calques.PAS_AZIMUT, "depuis": self._lire("SELECT MIN(jour) FROM portee")[0][0], "jours": PORTEE_JOURS,
+                "niveaux": [{"ft": n, "reel": reel[n], "theorique": self.relief.theorique(hauteur_m, n)} for n in calques.NIVEAUX]}
 
     def journal(self):
         return {"conserve_jours": JOURNAL_JOURS, "evenements": [dict(zip(EVENEMENT, x)) for x in self._lire(

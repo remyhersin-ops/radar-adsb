@@ -57,7 +57,7 @@ fi
 echo "== 4/4 Application et démarrage automatique"
 id radar-adsb >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin radar-adsb
 rm -rf "$DEST/web"
-cp -r serveur.py carnet.py recompter.py sauvegarde.py certificat.py web "$DEST/"
+cp -r serveur.py carnet.py calques.py relief.py recompter.py sauvegarde.py certificat.py web "$DEST/"
 chmod -R u=rwX,go=rX "$DEST"
 chmod 755 "$DEST/readsb" "$DEST/sauvegarde.py"
 ln -sf "$DEST/sauvegarde.py" /usr/local/bin/radar-sauvegarde
@@ -94,7 +94,8 @@ if any(s["etat"] != "connectee" for s in sources):
     print("Copie ces lignes dans la discussion, avec le résultat de :\n  sudo journalctl -u radar-readsb -u radar-adsb -n 30 --no-pager")
 PY
 echo
-echo "Terminé. Ouvre sur ton téléphone ou ton PC : http://$IP:$PORT"
+VERSION=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))[0]["version"])' "$DEST/web/versions.json")
+echo "Terminé. Version $VERSION installée. Ouvre sur ton téléphone ou ton PC : http://$IP:$PORT"
 SURE=$(python3 - "$PORT" <<'PY'
 import json, sys, urllib.request
 ouvrir = urllib.request.build_opener(urllib.request.ProxyHandler({})).open

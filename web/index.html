@@ -34,6 +34,7 @@
 <main id="p-carte">
   <div class="cadre">
     <div class="reglages">
+      <div id="chercher"><input type="search" id="recherche" placeholder="Vol, type, compagnie, immatriculation…" aria-label="Rechercher un avion" role="combobox" aria-expanded="false" aria-controls="trouves" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false"><ul id="trouves" role="listbox" aria-label="Avions trouvés" hidden></ul></div>
       <div class="segments" id="repere" role="group" aria-label="Distances calculées depuis">
         <button type="button" data-repere="maison" aria-pressed="true">Autour de la maison</button><button type="button" data-repere="moi" aria-pressed="false">Autour de moi</button>
       </div>
@@ -45,11 +46,14 @@
       <label class="repli">Trafic<select id="filtre">
         <option value="tous">Tous</option>
         <option value="militaire">Militaires</option>
+        <option value="favori">Favoris</option>
         <option value="proche">Proches (15 km)</option>
         <option value="sol">Au sol</option>
         <option value="urgence">Urgence squawk</option>
         <optgroup label="Type d’aéronef" id="types"></optgroup>
       </select></label>
+      <label class="repli">Modèle<select id="f-modele"><option value="">Tous</option></select></label>
+      <label class="repli">Compagnie<select id="f-compagnie"><option value="">Toutes</option></select></label>
       <label class="repli">Couleurs<select id="couleurs"><option value="altitude">Altitude</option><option value="source">Source</option></select></label>
     </div>
     <div id="lieu" role="status" hidden><p></p><div></div></div>
@@ -61,7 +65,10 @@
         <button id="centrer" type="button" aria-label="Recentrer" title="Recentrer">⌖</button>
         <button id="monde" type="button" aria-label="Voir le monde entier" title="Voir le monde entier"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><ellipse cx="10" cy="10" rx="3.2" ry="7.5"/><path d="M2.5 10h15M3.7 6h12.6M3.7 14h12.6"/></svg></button>
         <button id="cercles" type="button" aria-label="Cercles de distance" title="Cercles de distance" aria-pressed="true">◎</button>
+        <button id="calques" type="button" aria-label="Calques" title="Calques" aria-expanded="false" aria-controls="choix-calques"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3l7.5 4L10 11 2.5 7zM2.5 10.5L10 14.5l7.5-4M2.5 14L10 18l7.5-4"/></svg></button>
       </div>
+      <div id="choix-calques" role="dialog" aria-label="Calques" hidden><div><h2>Calques</h2><button type="button" id="fermer-calques" aria-label="Fermer">✕</button></div><ul id="choix-calques-liste"></ul></div>
+      <div id="legende-calques" role="status" hidden></div>
       <p id="couverture"></p>
     </div>
     <div id="replay" hidden>
@@ -76,7 +83,7 @@
     </div>
     <div class="altitudes repli">
       <div class="regle"><input type="range" id="alt-min" min="0" max="45000" step="1000" value="0" aria-label="Altitude minimale"><input type="range" id="alt-max" min="0" max="45000" step="1000" value="45000" aria-label="Altitude maximale"></div>
-      <p><span id="alt-texte"></span><button type="button" id="alt-tout" hidden>Tout afficher</button></p>
+      <p><span id="alt-texte"></span><button type="button" id="alt-tout" hidden>Toutes altitudes</button><button type="button" id="effacer" hidden>Effacer les filtres</button></p>
     </div>
   </div>
   <section class="bandeau" aria-label="Avions les plus proches"><div class="entete"><h2>Au plus près</h2><button type="button" id="auto" aria-pressed="true">Afficher l’avion qui passe</button></div><ul id="proches"></ul></section>
@@ -91,13 +98,13 @@
       <div id="f-profil" hidden></div>
       <dl class="mesures" id="f-mesures"></dl>
       <div class="actions" id="f-actions"></div>
+      <div class="actions favoris" id="f-favoris"></div>
       <div id="f-identite"></div>
       <details id="f-tech"><summary>Données techniques</summary><dl class="mesures" id="f-technique"></dl></details>
       <p id="f-source"></p>
     </section>
     <details class="panneau" id="trafic">
       <summary id="trafic-titre">Trafic</summary>
-      <input type="search" id="recherche" placeholder="Indicatif, modèle, immatriculation…" aria-label="Rechercher un avion">
       <table><thead><tr>
         <th><button type="button" data-tri="nom">Vol</button></th><th><button type="button" data-tri="type">Type</button></th>
         <th><button type="button" data-tri="altitude_ft">Alt. ft</button></th><th><button type="button" data-tri="vitesse_kt">kt</button></th>
@@ -116,6 +123,7 @@
       <ul id="insignes"></ul>
       <p>Instruments : la flèche à côté de la vitesse et de l’altitude montre leur valeur dans 10 secondes. Les cases du haut s’allument quand le pilote automatique utilise ce mode : PA (engagé), ALT (altitude maintenue), VNAV (trajectoire verticale), LNAV (route), APP (approche), TCAS (anticollision en service). Dans le cockpit, chaque losange est un avion proche, avec son écart d’altitude en centaines de pieds ; il est plein à moins de 6 NM et 1 200 ft.</p>
       <p>FL 350 veut dire niveau de vol 350, soit 35 000 pieds. Sous 5 000 pieds et près de Lesquin, l’altitude est corrigée avec la pression du jour.</p>
+      <p>Le bouton Calques ajoute sous les avions la pluie, les couloirs les plus fréquentés, les espaces aériens, le brouillage GPS et la portée de l’antenne. Couloirs : chaque case de 2 km compte les avions qui l’ont traversée. Brouillage : part des avions qui annoncent une position incertaine à plus de 185 m, sur 24 heures ; une zone sans couleur est normale, ou trop peu survolée pour le savoir. Espaces aériens : France métropolitaine, données du Service de l’Information Aéronautique à la date indiquée, non destinées à la navigation ; touche la carte pour lire leurs limites.</p>
       <p>Le trait devant un avion montre où il sera dans le délai choisi, à vitesse et cap constants. Le trait de couleur derrière l’avion choisi montre son chemin. En zoomant près d’un aéroport, ses pistes apparaissent : gris pour une piste en dur, vert pour l’herbe ou la terre. Fond de carte schématique, non destiné à la navigation.</p>
     </details>
   </aside>
@@ -137,8 +145,9 @@
 </main>
 <main id="p-journal" class="page" hidden>
   <div class="barre"><div class="segments" id="j-filtres" role="group" aria-label="Genre">
-    <button type="button" data-genre="" aria-pressed="true">Tout</button><button type="button" data-genre="urgence" aria-pressed="false">Urgences</button><button type="button" data-genre="militaire" aria-pressed="false">Militaires</button><button type="button" data-genre="rare" aria-pressed="false">Rares</button>
+    <button type="button" data-genre="" aria-pressed="true">Tout</button><button type="button" data-genre="urgence" aria-pressed="false">Urgences</button><button type="button" data-genre="militaire" aria-pressed="false">Militaires</button><button type="button" data-genre="rare" aria-pressed="false">Rares</button><button type="button" data-genre="favori" aria-pressed="false">Favoris</button><button type="button" data-genre="inhabituel" aria-pressed="false">Inhabituels</button>
   </div></div>
+  <section class="panneau" id="j-favoris" hidden><h2 id="j-favoris-titre">Tes favoris</h2><p id="j-favoris-aide"></p><ul id="j-favoris-liste"></ul></section>
   <div id="j-jours"></div>
   <p id="j-note"></p>
 </main>
@@ -159,11 +168,16 @@
 </div>
 <dialog id="detail" aria-label="Détail"></dialog>
 <main id="p-station" hidden>
+  <section class="panneau large"><h2 id="st-version">Version</h2><p id="st-date"></p>
+    <div class="actions" id="st-recharger" hidden><button type="button">Recharger la page</button></div>
+    <details><summary>Nouveautés</summary><div id="st-nouveautes"></div></details></section>
   <section class="large"><h2>Records de la station</h2><ul class="grille" id="st-records"></ul></section>
   <section class="panneau large"><h2>Avions captés par jour</h2><div id="st-jours"></div></section>
   <section class="panneau large"><h2>Sources</h2><div id="st-sources"></div></section>
   <section class="panneau"><h2>Réception</h2><dl class="mesures" id="st-chiffres"></dl><p id="st-note"></p></section>
   <section class="panneau"><h2>Portée par direction</h2><div id="st-portee"></div></section>
+  <section class="panneau large"><h2>Portée réelle et théorique</h2><div class="rose"><div id="st-rose"></div><div><div class="barre"><label>Altitude<select id="st-niveau"></select></label><label>Hauteur de l’antenne<select id="st-hauteur"></select></label></div>
+    <p class="cles"><small><i class="cle trait-reel"></i>captée par ton antenne</small><small><i class="cle trait-theorique"></i>possible selon le relief</small></p><p id="st-rose-note"></p></div></div></section>
   <section class="panneau"><h2>Application</h2><dl class="mesures" id="st-app"></dl></section>
  <section class="panneau" id="st-sure" hidden><h2>Position du téléphone</h2>
     <p>« Autour de moi » demande l’adresse sécurisée. Une seule fois par appareil, sur iPhone ou iPad, avec Safari :</p>
@@ -189,6 +203,9 @@
 <script src="/monde.js"></script>
 <script src="/masse.js"></script>
 <script src="/cockpit.js"></script>
+<script src="/recherche.js"></script>
+<script src="/favoris.js"></script>
+<script src="/calques.js"></script>
 <script src="/app.js"></script>
 <script src="/pages.js"></script>
 </body>

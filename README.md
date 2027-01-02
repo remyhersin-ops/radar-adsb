@@ -22,6 +22,15 @@ La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pa
 - **Carte** : l'avion choisi laisse la trace de sa dernière heure, avec son profil vertical. Sous 5 000 ft et à moins de 150 km, l'altitude est corrigée avec la pression de l'aéroport ; au-dessus, elle est donnée en niveau de vol.
 - **Monde** : la carte couvre le monde entier, sans service extérieur. En zoomant, les aéroports puis leurs pistes apparaissent, avec leurs numéros. En dézoomant ou en s’éloignant de chez soi, tous les avions du flux agrégé s’affichent, sans tenir compte de la portée choisie.
 - **Militaires** : le menu Trafic de la carte et du replay peut n'afficher que les avions signalés militaires par tar1090-db ou plane-alert-db. Un avion absent de ces listes n'apparaît pas.
+- **Recherche** : par vol, type, compagnie ou immatriculation, parmi tous les avions en vol reçus. Le même champ filtre la carte. Les menus Modèle et Compagnie suivent le trafic affiché.
+- **Calques** (bouton sous les autres, à droite de la carte) :
+  - *Pluie* : la dernière image de RainViewer, chargée par le navigateur. Usage personnel, zoom 7 au plus (agrandi ensuite).
+  - *Couloirs* : les avions de l'antenne, comptés par cases de 2 km et trois étages d'altitude, sur 3 mois. Au premier démarrage, ils partent du replay.
+  - *Espaces aériens* : CTR, TMA et zones interdites, réglementées ou dangereuses de métropole, d'après les données du Service de l'Information Aéronautique (Licence Ouverte). Fichier embarqué, simplifié à une centaine de mètres près et daté dans la légende ; il se refait avec `outils/fabriquer_espaces.py`. Non destiné à la navigation.
+  - *Brouillage GPS* : comme [gpsjam.org](https://gpsjam.org/faq/), la part des avions dont la précision annoncée (NACp) est sous 7, par hexagone et sur 24 heures, à partir de 2 %. Un avion est retiré par tranche de 3 heures pour éviter les fausses zones.
+  - *Portée* : le plus loin capté sur 30 jours, et le possible selon le relief (rayon radio de 4/3 de la Terre), vers 10 000, 20 000 et 35 000 ft. Le calcul se fait sur la machine : seules des dalles d'altitude de 100 km de côté sont téléchargées, une fois. La hauteur de l'antenne se règle dans la page Station (10 m par défaut).
+- **Favoris** : avions et compagnies choisis depuis une fiche. La liste est commune à tous les appareils.
+- **Journal** : militaires, rares, favoris et vols inhabituels captés par l'antenne, codes d'urgence de toutes les sources. Inhabituel : deux tours dans le même sens en 20 minutes, ou cinq lignes parallèles, au-dessus de 1 500 ft et hors planeurs. Sans notification.
 - **Instruments** : vitesse, altitude, cap, modes du pilote automatique et valeurs choisies à bord, avec leur tendance à 10 secondes. « Cockpit plein écran » y ajoute un écran de navigation : trace, vent et avions proches. La présentation suit l'avion (Airbus, Boeing ou cadrans ronds) ou se choisit. Ce que l'avion n'émet pas reste vide.
 - **Approche** : près de l'aéroport suivi, l'écart avec l'axe de piste et le plan de descente à 3° est calculé d'après la position et l'altitude. C'est une estimation, pas l'ILS de l'avion.
 - **Carnet** : les jours de passage de chaque avion, conservés sans limite, et un bilan par mois.
@@ -50,8 +59,9 @@ La page Station affiche la dernière sauvegarde réussie et permet d'en téléch
 
 - `python3 -m unittest discover -s tests` lance les tests.
 - `python3 outils/fabriquer_fond.py DOSSIER` refait la carte du monde et la liste des pistes depuis Natural Earth et OurAirports.
+- À chaque évolution, ajoute une entrée en tête de `web/versions.json` (numéro, date, nouveautés) : la page Station et l'installateur l'affichent. 1.1, 1.2… pour une nouveauté, 1.0.1 pour une correction seule.
 - `bash paquet.sh installer-radar-adsb.sh` refabrique l'installateur à partir des sources.
 
 ## Données
 
-Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : [adsbdb](https://www.adsbdb.com), puis [hexdb](https://hexdb.io) (usage personnel), puis adsb.im, interrogés à la demande et gardés en mémoire seulement. Météo : MET Norway. Silhouettes et cocardes : dessins originaux de ce dépôt, calculés depuis les dimensions des appareils. Fond de carte : Natural Earth. Aéroports et pistes : [OurAirports](https://ourairports.com/data/) (domaine public). Carte : Leaflet.
+Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : [adsbdb](https://www.adsbdb.com), puis [hexdb](https://hexdb.io) (usage personnel), puis adsb.im, interrogés à la demande et gardés en mémoire seulement. Météo : MET Norway. Silhouettes et cocardes : dessins originaux de ce dépôt, calculés depuis les dimensions des appareils. Fond de carte : Natural Earth. Aéroports et pistes : [OurAirports](https://ourairports.com/data/) (domaine public). Pluie : [RainViewer](https://www.rainviewer.com). Relief : [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen). Carte : Leaflet.
