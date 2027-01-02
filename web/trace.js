@@ -75,6 +75,7 @@ const Trace = (() => {
   }
   return {
     vider,
+    points: (h) => h === hex ? points.map((p) => [p[1], p[2]]) : [],
     avancer: avancer_,
     /* `releve` : de nouvelles positions viennent d'arriver. */
     suivre(a) {

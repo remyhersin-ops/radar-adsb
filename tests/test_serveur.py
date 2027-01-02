@@ -56,6 +56,15 @@ class Divers(unittest.TestCase):
             self.assertIsNone(serveur.normaliser(b, "x"))
         self.assertIsNone(serveur.normaliser({"hex": "abcdef", "lat": 99, "lon": 1}, "x")["lat"])
 
+    def test_modes(self):
+        """Modes non transmis et aucun mode engagé sont deux choses différentes."""
+        def tech(**k): return serveur.normaliser({"hex": "abcdef", **k}, "x")["tech"]
+        self.assertNotIn("nav_modes", tech())
+        self.assertNotIn("nav_modes", tech(nav_modes="autopilot"))
+        self.assertEqual(tech(nav_modes=[])["nav_modes"], [])
+        self.assertEqual(tech(nav_modes=["tcas", "<b>", ["x"], "autopilot"])["nav_modes"], ["autopilot", "tcas"])
+        self.assertEqual(tech(mag_heading=12, track_rate=-.5), {"mag_heading": 12, "track_rate": -.5})
+
     def test_priorite(self):
         class S:
             def __init__(s, n, l): s.n, s.l = n, l

@@ -84,7 +84,9 @@
       <div id="hero"></div>
       <div id="f-alerte" class="alerte" role="alert" hidden></div>
       <div id="f-trajet" class="trajet" hidden></div>
-      <div id="f-ecran"></div>
+      <div id="f-ecran" class="ecran"></div>
+      <p id="f-approche" hidden></p>
+      <button type="button" id="f-cockpit">Cockpit plein écran</button>
       <div id="f-profil" hidden></div>
       <dl class="mesures" id="f-mesures"></dl>
       <div class="actions" id="f-actions"></div>
@@ -111,6 +113,7 @@
       <ul id="silhouettes"></ul>
       <p>Chaque famille d’appareils a sa silhouette, dont la taille suit celle du vrai avion. À côté :</p>
       <ul id="insignes"></ul>
+      <p>Instruments : la flèche à côté de la vitesse et de l’altitude montre leur valeur dans 10 secondes. Les cases du haut s’allument quand le pilote automatique utilise ce mode : PA (engagé), ALT (altitude maintenue), VNAV (trajectoire verticale), LNAV (route), APP (approche), TCAS (anticollision en service). Dans le cockpit, chaque losange est un avion proche, avec son écart d’altitude en centaines de pieds ; il est plein à moins de 6 NM et 1 200 ft.</p>
       <p>FL 350 veut dire niveau de vol 350, soit 35 000 pieds. Sous 5 000 pieds et près de Lesquin, l’altitude est corrigée avec la pression du jour.</p>
       <p>Le trait devant un avion montre où il sera dans le délai choisi, à vitesse et cap constants. Le trait de couleur derrière l’avion choisi montre son chemin. En zoomant près d’un aéroport, ses pistes apparaissent : gris pour une piste en dur, vert pour l’herbe ou la terre. Fond de carte schématique, non destiné à la navigation.</p>
     </details>
@@ -146,6 +149,13 @@
     <section class="panneau vols"><h2>Départs <span id="a-nbd"></span></h2><ul id="a-depart"></ul></section>
   </div>
 </main>
+<div id="cockpit" role="dialog" aria-modal="true" aria-label="Cockpit" hidden>
+  <div class="k-barre"><div><strong id="k-nom"></strong><span id="k-detail"></span></div>
+    <label>Style<select id="k-style"></select></label><label>Portée<select id="k-portee"></select></label>
+    <button type="button" id="k-fermer">Fermer</button></div>
+  <div class="k-ecrans"><div id="k-vol" class="ecran"></div><div id="k-nav" class="ecran"></div></div>
+  <p id="k-note"></p>
+</div>
 <dialog id="detail" aria-label="Détail"></dialog>
 <main id="p-station" hidden>
   <section class="large"><h2>Records de la station</h2><ul class="grille" id="st-records"></ul></section>
@@ -171,11 +181,13 @@
 <script src="/avions.js"></script>
 <script src="/types.js"></script>
 <script src="/instruments.js"></script>
+<script src="/navigation.js"></script>
 <script src="/photos.js"></script>
 <script src="/repere.js"></script>
 <script src="/trace.js"></script>
 <script src="/monde.js"></script>
 <script src="/masse.js"></script>
+<script src="/cockpit.js"></script>
 <script src="/app.js"></script>
 <script src="/pages.js"></script>
 </body>
