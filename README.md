@@ -20,6 +20,18 @@ Au premier lancement, trois questions : l'adresse de `aircraft.json` sur le réc
 Les réponses restent sur la machine, dans `/etc/radar-adsb/config.json`, et sont conservées lors des mises à jour.
 La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pas sur Internet.
 
+## Tableaux d'arrivées et de départs (facultatif)
+
+Si ton Home Assistant utilise l'intégration FlightRadar24 et suit des aéroports, le radar peut afficher leurs tableaux. Sur la VM :
+
+```
+sudo radar-homeassistant configurer
+```
+
+La commande demande l'adresse de Home Assistant et un jeton d'accès longue durée, puis vérifie. Un jeton donne tous les droits de son compte : crée pour le radar un utilisateur sans droits d'administration.
+Le jeton reste dans `/etc/radar-adsb/homeassistant.json`, lisible par root et par l'application seulement. Le radar lit l'état des capteurs toutes les 2 minutes et ne demande rien à Flightradar24.
+`sudo radar-homeassistant etat` montre les aéroports trouvés, `supprimer` oublie l'accès.
+
 ## Ce que montrent les pages
 
 - **Carte** : l'avion choisi laisse la trace de sa dernière heure, avec son profil vertical. Sous 5 000 ft et à moins de 150 km, l'altitude est corrigée avec la pression de l'aéroport ; au-dessus, elle est donnée en niveau de vol.

@@ -153,6 +153,7 @@ class Carnet:
         self.relief = relief.Relief(centre, Path(chemin).parent)
         self.aeroport = Aeroport(aeroport) if aeroport else None
         self.meteo, self._meteo_a = None, None
+        self.horaires, self.code_ici = None, None  # tableaux de Home Assistant, facultatifs
         self._verrou = threading.Lock()
         self._en_vue, self._precedent, self._approches, self._derniers = {}, {}, {}, {}
         self._images, self._mouvements, self._vus, self._sales = [], [], set(), {}
@@ -852,7 +853,13 @@ class Carnet:
         tour = self.tour(t)
         for m in mouvements + tour["remises"]:
             # Le trajet n'est pas écrit dans la base : il est vérifié à chaque lecture.
-            m["trajet"], etapes = self.fiches.trajet_aeroport(m["indicatif"], "depart" if m["sens"] == "depart" else "arrivee", a.oaci)
+            sens = "depart" if m["sens"] == "depart" else "arrivee"
+            # Le tableau du jour est plus sûr qu'un trajet publié, parfois ancien.
+            vol = self.horaires.passage(sens, m["indicatif"], m["immat"], m["t"]) if self.horaires else None
+            if vol and vol["ville"]:
+                m.update(trajet="connu", ici=self.code_ici or a.oaci, code=vol["code"], ville=vol["ville"], escale=vol["escale"], numero=vol["numero"])
+                continue
+            m["trajet"], etapes = self.fiches.trajet_aeroport(m["indicatif"], sens, a.oaci)
             if etapes:
                 m["ici"], m["code"], m["ville"], m["escale"] = etapes[0]["code"], etapes[1]["code"], etapes[1]["ville"], etapes[1]["icao"]
         return {"aeroport": {"nom": a.nom, "oaci": a.oaci,

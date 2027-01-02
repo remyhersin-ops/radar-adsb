@@ -13,6 +13,7 @@ import recompter
 import relief
 import sauvegarde
 import serveur
+import tableaux
 EXEMPLE = RACINE / "exemple" / "aircraft.json"
 
 
@@ -919,6 +920,103 @@ class Trajets(unittest.TestCase):
     def test_carte(self):
         self.assertEqual([e["code"] for e in self.fiches.trajet("EZS1343", 48.5, 4.6)], ["GVA", "LIL"])
         self.assertIsNone(self.fiches.trajet("EZS1343", 55.0, -5.0))  # trop loin de la ligne
+
+
+class HomeAssistant(unittest.TestCase):
+    T = 1798891500
+
+    def vol(self, sens, numero, indicatif, immat, ville, statut="scheduled", **heures):
+        v = {"status": statut, "flight_number": numero, "callsign": indicatif, "aircraft_registration": immat, "aircraft_code": "B738",
+             "airline_short": "Essai", "airport_city": ville, "airport_code_iata": "ALG", "airport_code_icao": "DAAG"}
+        return {**v, **{f"time_{g}_{s}": None for g in ("scheduled", "estimated", "real") for s in ("departure", "arrival")}, **heures}
+
+    def setUp(self):
+        T, vol = self.T, self.vol
+        releve = "2027-01-02T13:03:19.656003+01:00"
+        arrivees = [
+            vol("arrivee", "AT726", "RAM726", "CN-ROA", "Casablanca", "landed", time_scheduled_arrival=T, time_real_departure=T - 12000, time_real_arrival=T - 1500),
+            vol("arrivee", "XX1", "XXX1", "", "Oran", "landed", time_scheduled_arrival=T - 9000, time_real_arrival=T - 9000),
+            vol("arrivee", "AH1074", "DAH1074", "7T-VKN", "Algiers", time_scheduled_departure=T - 2700, time_estimated_departure=T - 900, time_scheduled_arrival=T + 6600),
+            vol("arrivee", "V72733", "VOE66JP", "EC-NQN", "Tenerife", "estimated", time_real_departure=T - 5000, time_scheduled_arrival=T + 9900, time_estimated_arrival=T + 9542),
+            vol("arrivee", "YY2", None, "", "Nice", "canceled", time_scheduled_arrival=T + 20000), {"flight_number": "sans horaire"}, None]
+        departs = [vol("depart", "V72783", "VOE5BN", "EC-NOL", "Toulouse", "estimated", time_scheduled_departure=T + 900, time_estimated_departure=T + 2700)]
+        etat = lambda vols: {"state": str(len(vols)), "attributes": {"flights": vols}, "last_reported": releve}
+        self.etats = {"text.flightradar24_airport_track": {"state": "LIL"}, "text.flightradar24_airport_track_3": {"state": "LFQQ"}, "text.flightradar24_airport_track_4": {"state": "unknown"},
+                      "sensor.flightradar24_airport_arrivals": etat(arrivees), "sensor.flightradar24_airport_departures": etat(departs),
+                      "sensor.flightradar24_airport_arrivals_3": {"state": "unavailable", "attributes": {}}, "sensor.flightradar24_airport_departures_3": {"state": "unavailable", "attributes": {}}}
+        self.demandes, self.redirige, self.recus = 0, False, []
+        cas = self
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                cas.demandes += 1
+                cas.recus.append(self.headers.get("Authorization"))
+                e = cas.etats.get(self.path.removeprefix("/api/states/"))
+                bon = self.headers.get("Authorization") == "Bearer bon-jeton"
+                self.send_response(302 if cas.redirige else 401 if not bon else 200 if e else 404)
+                if cas.redirige: self.send_header("Location", "http://127.0.0.1:1/ailleurs")
+                self.end_headers()
+                if bon and e and not cas.redirige: self.wfile.write(json.dumps(e).encode())
+            def log_message(self, *_): pass
+        s = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close); self.addCleanup(s.shutdown)
+        self.adresse = f"http://127.0.0.1:{s.server_port}"
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
+        self.acces = Path(d.name) / "homeassistant.json"
+        self.h = tableaux.Tableaux(self.acces, serveur.VILLES, ("LIL", "LFQQ"))
+
+    def regler(self, jeton="bon-jeton"):
+        self.acces.write_text(json.dumps({"adresse": self.adresse, "jeton": jeton}))
+        self.assertTrue(self.h._recharger())
+        return self.h.relever(self.T)
+
+    def test_tableau(self):
+        self.assertEqual(self.h.tableau(("LIL", "LFQQ"), self.T)["etat"], "absent")
+        self.assertTrue(self.regler())
+        avions = [{"indicatif": None, "immat": "ECNQN", "hex": "aaaaaa"}, {"indicatif": None, "immat": "EC-NOL", "hex": "bbbbbb"}]
+        r = self.h.tableau(("LIL", "LFQQ"), self.T, avions)
+        self.assertEqual([(v["numero"], v["situation"], v["hex"]) for v in r["arrivee"]["vols"]],  # le vol posé depuis plus d'une heure a disparu
+                         [("AT726", "pose", None), ("AH1074", "prevu", None), ("V72733", "en_vol", "aaaaaa"), ("YY2", "annule", None)])
+        self.assertEqual((r["arrivee"]["vols"][1]["ville"], r["arrivee"]["vols"][1]["retard_origine"]), ("Alger", 30))
+        self.assertIsNone(r["depart"]["vols"][0]["hex"])  # même avion, mais pas encore parti pour ce vol
+        self.assertFalse(r["arrivee"]["ancien"])
+        self.assertTrue(self.h.tableau(("LIL",), self.T + 7200)["arrivee"]["ancien"])
+        self.assertEqual(self.h.tableau(("CDG", "LFPG"), self.T), {"etat": "absent", "erreur": None})
+
+    def test_passage(self):
+        self.regler()
+        self.assertEqual(self.h.passage("arrivee", "RAM726", None, self.T - 1400)["ville"], "Casablanca")
+        self.assertEqual(self.h.passage("arrivee", None, "CN-ROA", self.T - 1400)["numero"], "AT726")
+        self.assertIsNone(self.h.passage("depart", "RAM726", None, self.T))
+        self.assertIsNone(self.h.passage("arrivee", "RAM726", None, self.T + 20000))
+        self.assertIsNone(self.h.passage("arrivee", None, None, self.T))
+
+    def test_refus_et_panne(self):
+        self.assertFalse(self.regler("mauvais"))
+        self.assertTrue(self.h._refuse)  # on n'insiste pas : Home Assistant peut bannir une adresse
+        self.assertIn("jeton", self.h.tableau(("LIL",), self.T)["erreur"])
+        self.assertEqual(self.demandes, 1)
+        self.acces.unlink()
+        self.assertTrue(self.regler())
+        self.h._client.adresse = "http://127.0.0.1:1"
+        self.assertFalse(self.h.relever(self.T))
+        r = self.h.tableau(("LIL",), self.T)   # le dernier relevé reste, et la panne est dite
+        self.assertEqual((r["etat"], len(r["arrivee"]["vols"])), ("panne", 4))
+        self.acces.unlink()
+        self.assertTrue(self.h._recharger())
+        self.assertEqual(self.h.tableau(("LIL",), self.T), {"etat": "absent", "erreur": None})
+
+    def test_jeton_jamais_redirige(self):
+        self.redirige = True
+        self.assertFalse(self.regler())
+        self.assertEqual(self.demandes, 1)
+
+    def test_adresse(self):
+        lire = tableaux.lire_adresse
+        self.assertEqual(lire(" http://192.0.2.1:8123/lovelace/0 "), "http://192.0.2.1:8123")
+        self.assertEqual(lire("https://maison.exemple"), "https://maison.exemple")
+        for x in ("192.0.2.1:8123", "http://", "ftp://x", "http://u:p@h:1"):
+            self.assertIsNone(lire(x))
 
 
 class Reseau(unittest.TestCase):

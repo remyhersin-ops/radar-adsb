@@ -105,12 +105,17 @@ const Terrain = (() => {
     const act = ajouter(z, "div", undefined, "actions"), bouton = (texte, f) => { const b = ajouter(act, "button", texte); b.type = "button"; b.onclick = () => { d.close(); f(); }; };
     bouton("Voir la carte", () => { ouvrir("carte"); cadree = false; suivi = false; carte.setView([a.lat, a.lon], 11.5, { animate: false }); });
     if (a.oaci === suivi_) bouton("Arrivées et départs captés", () => ouvrir("aeroport"));
+    const liens = [];
     if (a.iata) for (const [n, c] of [["Tableau des arrivées", "arrivals"], ["Tableau des départs", "departures"]])
-      Object.assign(ajouter(act, "a", n), { href: `https://www.flightradar24.com/data/airports/${encodeURIComponent(a.iata.toLowerCase())}/${c}`, target: "_blank", rel: "noreferrer" });
-    if (a.iata) ajouter(z, "p", "Les tableaux s’ouvrent sur Flightradar24.", "doux");
-    const zm = ajouter(z, "section"), zt = ajouter(z, "section");
+      liens.push(Object.assign(ajouter(act, "a", n), { href: `https://www.flightradar24.com/data/airports/${encodeURIComponent(a.iata.toLowerCase())}/${c}`, target: "_blank", rel: "noreferrer" }));
+    if (a.iata) liens.push(ajouter(z, "p", "Les tableaux s’ouvrent sur Flightradar24.", "doux"));
+    const zh = ajouter(z, "section", undefined, "vols"), zm = ajouter(z, "section"), zt = ajouter(z, "section");
     ajouter(zm, "h3", "Météo"); ajouter(zm, "p", "Chargement…", "doux");
     trafic(zt, r.autour);
+    zh.dataset.titre = "h3"; zh.hidden = true;
+    const horaires = async () => { if (await Tableau.poser(zh, a.oaci)) for (const l of liens.splice(0)) l.remove(); };
+    horaires();
+    let tours = 0;
     d.querySelector(".fermer").onclick = () => d.close();
     d.onclick = (e) => { if (e.target === d) d.close(); };
     if (!d.open) d.showModal();
@@ -118,7 +123,7 @@ const Terrain = (() => {
     const suite = setInterval(async () => {
       if (!ici()) { clearInterval(suite); return; }
       heure();
-      if (!document.hidden) try { const n = await lireJSON("/api/terrain/" + a.oaci); if (ici()) trafic(zt, n.autour); } catch {}
+      if (!document.hidden) try { const n = await lireJSON("/api/terrain/" + a.oaci); if (ici()) trafic(zt, n.autour); if (++tours % 4 === 0) horaires(); } catch {}
     }, 15000);
     let m = null;
     try { m = await lireJSON(`/api/terrain/${a.oaci}/meteo`); } catch {}

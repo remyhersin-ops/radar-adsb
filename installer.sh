@@ -57,11 +57,12 @@ fi
 echo "== 4/4 Application et démarrage automatique"
 id radar-adsb >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin radar-adsb
 rm -rf "$DEST/web"
-cp -r serveur.py aeroports.py aeroports.csv.gz carnet.py calques.py relief.py recompter.py sauvegarde.py certificat.py maj.py web "$DEST/"
+cp -r serveur.py aeroports.py aeroports.csv.gz carnet.py calques.py relief.py recompter.py sauvegarde.py certificat.py maj.py tableaux.py web "$DEST/"
 chmod -R u=rwX,go=rX "$DEST"
-chmod 755 "$DEST/readsb" "$DEST/sauvegarde.py" "$DEST/maj.py"
+chmod 755 "$DEST/readsb" "$DEST/sauvegarde.py" "$DEST/maj.py" "$DEST/tableaux.py"
 ln -sf "$DEST/sauvegarde.py" /usr/local/bin/radar-sauvegarde
 ln -sf "$DEST/maj.py" /usr/local/bin/radar-maj
+ln -sf "$DEST/tableaux.py" /usr/local/bin/radar-homeassistant
 python3 maj.py preparer radar-adsb
 # La première adresse de la VM sur le réseau : le certificat n'est valable que pour elle.
 IP=$(hostname -I | cut -d' ' -f1)
@@ -108,3 +109,4 @@ PY
 [ -z "$SURE" ] || echo "Adresse sécurisée, pour utiliser la position du téléphone : $SURE (certificat à installer d'abord, voir la page Station)"
 echo "Prochaines mises à jour : page Station, avec le code $(cat /etc/radar-adsb/code-maj) (pour le revoir : sudo radar-maj code)"
 [ -f /etc/radar-adsb/sauvegarde.acces ] || echo "Pour sauvegarder le carnet chaque nuit : sudo radar-sauvegarde configurer"
+[ -f /etc/radar-adsb/homeassistant.json ] || echo "Pour afficher les tableaux d'arrivées et de départs de ton Home Assistant : sudo radar-homeassistant configurer"

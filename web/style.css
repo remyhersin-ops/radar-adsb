@@ -342,7 +342,7 @@ nav { grid-template-columns: repeat(6, auto); }
 .tableaux { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
 .vols h2 span { font-size: 13px; font-weight: 500; color: var(--doux); }
 .vols li + li { border-top: 1px solid var(--trait); }
-.vols button { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; min-height: 58px; padding: 6px 2px; border: 0; border-radius: 0; background: none; text-align: left; }
+.vols li > button, .vols .ligne { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; min-height: 58px; padding: 6px 2px; border: 0; border-radius: 0; background: none; text-align: left; }
 .vols time { font-size: 21px; font-weight: 700; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
 .vols b { display: flex; align-items: center; gap: 7px; font-size: 16px; } .vols .drapeau svg { width: 20px; height: 14px; }
 .vols small { display: block; font-size: 13px; color: var(--doux); }
@@ -541,3 +541,16 @@ body.en-cockpit { overflow: hidden; }
 .terrain .brut { font: 12px/1.5 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; margin: 6px 0; } .terrain details { margin-top: 10px; } .terrain summary { min-height: 36px; cursor: pointer; font-weight: 600; }
 .autour li + li { border-top: 1px solid var(--trait); } .autour button { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 2px 10px; width: 100%; min-height: 46px; padding: 4px 0; border: 0; border-radius: 0; background: none; text-align: left; } .autour b { display: flex; align-items: center; gap: 7px; } .autour small { color: var(--doux); }
 @media (max-width: 600px) { #p-carnet .barre .segments { display: grid; grid-template-columns: repeat(3, 1fr); } #p-carnet .barre .segments button { min-height: 40px; } }
+
+/* Tableau des vols */
+#a-horaires .segments, .terrain .vols .segments { display: flex; gap: 4px; padding: 3px; margin: 8px 0; background: var(--creux); border: 1px solid var(--trait); border-radius: 12px; }
+.vols .segments button { flex: 1; min-height: 40px; }
+.vols .jour { padding: 14px 2px 4px; font-weight: 700; color: var(--doux); }
+.vols .jour::first-letter { text-transform: uppercase; }
+.vols time s { display: block; font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--doux); }
+.vols .ligne em { max-width: 112px; font-size: 13px; text-align: center; }
+.vols em.prevu, .vols em.fini { background: var(--creux); color: var(--doux); }
+.vols em.envol { color: var(--ok); } .vols em.retard { color: var(--attention); background: var(--creux); } .vols em.panne { color: var(--panne); background: var(--creux); }
+.vols .direct { color: var(--accent); font-weight: 600; }
+.vols .suite { width: 100%; min-height: 44px; margin-top: 8px; font-weight: 600; color: var(--accent); }
+.vols .note { margin-top: 8px; font-size: 13px; color: var(--doux); } .vols .note.alerte { color: var(--attention); }
