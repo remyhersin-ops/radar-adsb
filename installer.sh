@@ -94,7 +94,8 @@ if any(s["etat"] != "connectee" for s in sources):
     print("Copie ces lignes dans la discussion, avec le résultat de :\n  sudo journalctl -u radar-readsb -u radar-adsb -n 30 --no-pager")
 PY
 echo
-echo "Terminé. Ouvre sur ton téléphone ou ton PC : http://$IP:$PORT"
+VERSION=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))[0]["version"])' "$DEST/web/versions.json")
+echo "Terminé. Version $VERSION installée. Ouvre sur ton téléphone ou ton PC : http://$IP:$PORT"
 SURE=$(python3 - "$PORT" <<'PY'
 import json, sys, urllib.request
 ouvrir = urllib.request.build_opener(urllib.request.ProxyHandler({})).open

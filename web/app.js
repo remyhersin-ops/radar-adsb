@@ -556,7 +556,7 @@ function ouvrir(p) {
   else if (p === "carnet") PageCarnet.ouvrir();
   else if (p === "aeroport") pageAeroport();
   else if (p === "journal") pageJournal();
-  else if (p === "station") { station().catch(() => {}); records(); }
+  else if (p === "station") { station().catch(() => {}); records(); versions().catch(() => {}); }
   else { afficher(); actualiser(true); }
 }
 const POINTS = ["Nord", "Nord-est", "Est", "Sud-est", "Sud", "Sud-ouest", "Ouest", "Nord-ouest"];
@@ -595,6 +595,25 @@ async function station() {
     ["Mémoire", nf(d.memoire_mo, " Mo")],
     ["En marche", d.marche_s === null ? "–" : j ? `${j} j ${h % 24} h` : h ? `${h} h` : `${Math.floor(d.marche_s / 60)} min`],
   ]);
+}
+
+/* La liste vient du serveur à chaque ouverture : si la page chargée est plus ancienne, on propose de la recharger. */
+let versionPage = null;
+async function versions() {
+  const liste = await lireJSON("/versions.json"), v = liste[0];
+  const jour = (d) => new Date(d + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }).replace(/^1 /, "1er ");
+  const ancienne = versionPage !== null && versionPage !== v.version;
+  $("st-version").textContent = `Version ${v.version}`;
+  $("st-date").textContent = ancienne ? `Installée sur la machine. Cette page affiche encore la version ${versionPage}.` : `Du ${jour(v.date)}`;
+  $("st-recharger").hidden = !ancienne;
+  $("st-recharger").firstElementChild.onclick = () => location.reload();
+  const bloc = $("st-nouveautes");
+  bloc.replaceChildren();
+  for (const x of liste) {
+    if (liste.length > 1) ajouter(bloc, "h3", `Version ${x.version}, ${jour(x.date)}`);
+    const ul = ajouter(bloc, "ul");
+    for (const n of x.nouveautes) ajouter(ul, "li", n);
+  }
 }
 
 /* La sauvegarde passe chaque nuit : au-delà de 36 h sans réussite, il y a un problème. */
@@ -703,6 +722,7 @@ async function demarrer() {
   try { c = await lireJSON("/api/config"); }
   catch { etat("coupee", "Hors ligne", "Application injoignable, nouvel essai…"); setTimeout(demarrer, 3000); return; }
   centre = maison = c.centre || null;
+  versionPage = c.version;
   if (c.adresse_sure) { $("st-sure").hidden = false; $("st-adresse").href = c.adresse_sure; }
   portee = c.portee_km || 100;
   if (!PORTEES.includes(portee)) PORTEES.push(portee);

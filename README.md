@@ -50,6 +50,7 @@ La page Station affiche la dernière sauvegarde réussie et permet d'en téléch
 
 - `python3 -m unittest discover -s tests` lance les tests.
 - `python3 outils/fabriquer_fond.py DOSSIER` refait la carte du monde et la liste des pistes depuis Natural Earth et OurAirports.
+- À chaque évolution, ajoute une entrée en tête de `web/versions.json` (numéro, date, nouveautés) : la page Station et l'installateur l'affichent. 1.1, 1.2… pour une nouveauté, 1.0.1 pour une correction seule.
 - `bash paquet.sh installer-radar-adsb.sh` refabrique l'installateur à partir des sources.
 
 ## Données

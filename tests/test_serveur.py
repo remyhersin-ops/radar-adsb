@@ -28,6 +28,15 @@ class Exemple(unittest.TestCase):
         self.assertIsNone(a["squawk"])
         self.assertIsNone(a["altitude_ft"])
 
+    def test_versions(self):
+        versions = json.loads((Path(serveur.__file__).parent / "web/versions.json").read_text(encoding="utf-8"))
+        numeros = [tuple(map(int, v["version"].split("."))) for v in versions]
+        self.assertEqual(numeros, sorted(set(numeros), reverse=True))
+        self.assertEqual(serveur.VERSION, versions[0]["version"])
+        for v in versions:
+            time.strptime(v["date"], "%Y-%m-%d")
+            self.assertTrue(v["nouveautes"])
+
     def test_station(self):
         s = serveur.etat_station([serveur.SourceDemo(EXEMPLE)])["sources"][0]
         self.assertEqual((s["avions"], s["positions"], s["vus"], s["pic"]), (11, 9, 11, 11))

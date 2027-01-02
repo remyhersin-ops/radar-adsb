@@ -59,12 +59,16 @@ FICHIERS = {
     "/monde.js": ("web/monde.js", "text/javascript; charset=utf-8"),
     "/pistes.json": ("web/pistes.json", "application/json; charset=utf-8"),
     "/fond.json": ("web/fond.json", "application/json; charset=utf-8"),
+    "/versions.json": ("web/versions.json", "application/json; charset=utf-8"),
     "/icone.png": ("web/icone.png", "image/png"),
     "/app.webmanifest": ("web/app.webmanifest", "application/manifest+json"),
     "/style.css": ("web/style.css", "text/css; charset=utf-8"),
     "/vendor/leaflet.js": ("web/vendor/leaflet.js", "text/javascript; charset=utf-8"),
     "/vendor/leaflet.css": ("web/vendor/leaflet.css", "text/css; charset=utf-8"),
 }
+
+# La version la plus récente est en tête de la liste.
+VERSION = json.loads((RACINE / "web/versions.json").read_text(encoding="utf-8"))[0]["version"]
 
 # Mesures techniques recopiées telles quelles quand l'avion les émet.
 TECHNIQUE = ("ias", "tas", "mach", "roll", "true_heading", "wd", "ws", "oat", "nav_altitude_mcp",
@@ -694,7 +698,7 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
             elif carnet and chemin == "/api/aeroport":
                 self._json(carnet.mouvements(time.time()))
             elif chemin == "/api/config":
-                self._json(carte)
+                self._json({**carte, "version": VERSION})
             elif chemin in contenus:
                 self._fichier(chemin)
             else:
@@ -831,7 +835,7 @@ def main():
     if carnet:
         carnet.demarrer()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    print(f"Radar ADS-B à l'écoute sur {config['ecoute_adresse']}:{config['ecoute_port']}", flush=True)
+    print(f"Radar ADS-B {VERSION} à l'écoute sur {config['ecoute_adresse']}:{config['ecoute_port']}", flush=True)
     if serveur_sur:
         threading.Thread(target=serveur_sur.serve_forever, daemon=True).start()
         print(f"Adresse sécurisée : {carte['adresse_sure']}", flush=True)

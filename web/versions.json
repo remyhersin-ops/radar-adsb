@@ -1,0 +1,19 @@
+[
+  {
+    "version": "1.0",
+    "date": "2027-01-02",
+    "nouveautes": [
+      "Carte en direct : ton antenne et le flux agrégé réunis, dans le monde entier, avec les pistes des aéroports au zoom",
+      "Fiche de l’avion : photo, compagnie, trajet, trace de la dernière heure et profil vertical",
+      "Cockpit plein écran : instruments, navigation et approche, en style Airbus, Boeing ou cadrans ronds",
+      "Filtre « Militaires » dans le menu Trafic",
+      "Silhouettes par famille d’appareil et cocardes des militaires",
+      "« Autour de moi » : les avions les plus proches de ton téléphone",
+      "Carnet de spotter, bilan du mois et records de la station",
+      "Lesquin : arrivées, départs, villes, pistes et remises de gaz",
+      "Replay des derniers jours",
+      "Journal des militaires, des avions rares et des codes d’urgence",
+      "Sauvegarde du carnet chaque nuit"
+    ]
+  }
+]
