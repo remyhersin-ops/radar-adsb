@@ -1140,6 +1140,15 @@ class HomeAssistant(unittest.TestCase):
         self.assertEqual(len(self.h.tableau(("LIL",), T + 47 * 3600, passe=True)["depart"]["vols"]), 3)
         self.assertEqual(self.h.tableau(("LIL",), T + 49 * 3600, passe=True)["depart"]["vols"], [])
 
+    def test_retarde_puis_retire(self):
+        T, vols = self.T, self.etats["sensor.flightradar24_airport_departures"]["attributes"]["flights"]
+        vols[:] = [self.vol("depart", "AT727", "RAM727", None, "Essai", "estimated", time_scheduled_departure=T - 240, time_estimated_departure=T + 3600)]
+        self.regler()
+        vols.clear()
+        self.h.relever(T + 120)
+        lire = lambda t: [v["situation"] for v in self.h.tableau(("LIL",), t)["depart"]["vols"]]
+        self.assertEqual([lire(T + s) for s in (200, 3700, 6000)], [["prevu"], ["en_cours"], ["non_confirme"]])
+
     def test_refus_et_panne(self):
         self.assertFalse(self.regler("mauvais"))
         self.assertTrue(self.h._refuse)  # on n'insiste pas : Home Assistant peut bannir une adresse

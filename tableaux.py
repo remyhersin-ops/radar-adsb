@@ -410,7 +410,8 @@ class Tableaux:
                 elif self._retire(v, passages):
                     # Home Assistant retire souvent un départ pendant que l'avion roule encore : on ne le dit pas parti.
                     attente = t - max(instant(v), v["vu"]) < SANS_NOUVELLE_S
-                    vols[c] = {**v, "situation": "en_cours" if attente else "non_confirme"}
+                    # Un vol retardé est retiré à son heure prévue : jusqu'à l'heure estimée, il reste annoncé.
+                    vols[c] = v if t < instant(v) else {**v, "situation": "en_cours" if attente else "non_confirme"}
         pris, hors = set(), []
         for m in mouvements:
             if m["sens"] != sens:
@@ -434,7 +435,7 @@ class Tableaux:
     @staticmethod
     def _retire(v, passages):
         """Vrai si ce vol, sans heure réelle, a quitté le tableau vers son heure, et non parce qu'il est annulé ou reprogrammé."""
-        if "vu" not in v or instant(v) - v["vu"] > RETRAIT_S or (v["sens"] == "arrivee" and not v["decolle"]):
+        if "vu" not in v or min(instant(v), v["prevu"] or instant(v)) - v["vu"] > RETRAIT_S or (v["sens"] == "arrivee" and not v["decolle"]):
             return False
         return not any(u.get("vu", 0) > v["vu"] and (v["numero"] and v["numero"] == u["numero"] or v["indicatif"] and v["indicatif"] == u["indicatif"])
                        and abs(instant(u) - instant(v)) < 12 * 3600 for u in passages)
