@@ -4,7 +4,7 @@ const Tableau = (() => {
   const COURT = 8, RETARD_S = 15 * 60;
   const SENS = { arrivee: "Arrivées", depart: "Départs" };
   const heure = (t, tz) => new Date(t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: tz });
-  const jour = (t, tz) => new Date(t * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: tz });
+  const jour = (t, tz) => new Date(t * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: tz }).replace(PREMIER, "1er ");
   const duree = (s) => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`; };
 
   /* [texte, classe] de l'étiquette d'un vol. */

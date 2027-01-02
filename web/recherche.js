@@ -63,6 +63,9 @@ const Recherche = (() => {
     u.hidden = false;
     $("recherche").setAttribute("aria-expanded", "true");
   }
+  function preparer(a) { const x = { ...a, classe: Avions.classe(a), pays: Avions.pays(a) }; x.km = distance(x); x.corrigee = corriger(x); return x; }
+  /* L'avion de ce code hex, s'il est reçu en ce moment. */
+  async function parHex(hex) { const a = (await lireJSON("/api/recherche?q=" + encodeURIComponent(hex))).avions.find((x) => x.hex === hex); return a && preparer(a); }
   async function chercher() {
     const q = $("recherche").value.trim(), moi = ++demande;
     if (q.length < 2) { fermer(); return; }
@@ -70,7 +73,7 @@ const Recherche = (() => {
     let d;
     try { d = await lireJSON("/api/recherche?q=" + encodeURIComponent(q)); } catch { return; }
     if (moi !== demande || document.activeElement !== $("recherche")) return;
-    montrer(d.avions.map((a) => { const x = { ...a, classe: Avions.classe(a), pays: Avions.pays(a) }; x.km = distance(x); x.corrigee = corriger(x); return x; }), d.total, q);
+    montrer(d.avions.map(preparer), d.total, q);
   }
   function demarrer() {
     const c = $("recherche");
@@ -91,5 +94,5 @@ const Recherche = (() => {
     };
     $("f-modele").onchange = $("f-compagnie").onchange = afficher;
   }
-  return { demarrer, actualiserListes, garde, actifs, effacer, correspond, code, nom: (c) => compagnies[c] || null };
+  return { demarrer, parHex, actualiserListes, garde, actifs, effacer, correspond, code, nom: (c) => compagnies[c] || null };
 })();

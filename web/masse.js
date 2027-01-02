@@ -81,5 +81,5 @@ const Masse = (() => {
   function avancerTous() {
     if (avions.length && carte.getZoom() > 5 && performance.now() - dernier > 950) dessiner();
   }
-  return { trier, pres, avancer: avancerTous };
+  return { SEUIL, trier, pres, avancer: avancerTous };
 })();

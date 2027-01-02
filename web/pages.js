@@ -1,9 +1,10 @@
 "use strict";
 /* Pages alimentées par la mémoire de l'application : replay, carnet, records, aéroport. */
 const heureDe = (t) => new Date(t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-const jourDe = (t) => new Date(t * 1000).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+const jourDe = (t) => new Date(t * 1000).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" }).replace(PREMIER, "1er ");
 const minuit = (t) => { const d = new Date(t * 1000); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
 const quand = (t) => minuit(t) === minuit(Date.now() / 1000) ? `aujourd’hui à ${heureDe(t)}` : `${jourDe(t)} à ${heureDe(t)}`;
+const cleJour = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const vide = (el, texte) => el.replaceChildren(Object.assign(document.createElement("li"), { className: "vide", textContent: texte }));
 
 /* Une carte photo. La photo n'est demandée que lorsque la carte devient visible. */
@@ -37,7 +38,7 @@ function cartePhoto(a, titre, detail, badge, coin) {
 /* Les jours où un avion est passé, une case par jour sur 18 semaines. */
 function calendrier(z, jours) {
   if (!jours?.length) return;
-  const vus = new Set(jours), cle = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const vus = new Set(jours), cle = cleJour;
   const SEMAINES = 18, fin = new Date(), d = new Date();
   d.setHours(12, 0, 0, 0);
   d.setDate(d.getDate() - (d.getDay() + 6) % 7 - 7 * (SEMAINES - 1));
@@ -48,10 +49,10 @@ function calendrier(z, jours) {
     if (d.getMonth() !== mois && s < SEMAINES - 1 && (s || suite.getMonth() === d.getMonth())) { mois = d.getMonth(); moisTexte += `<text x="${26 + s * 18}" y="10">${d.toLocaleDateString("fr-FR", { month: "short" })}</text>`; }
     for (let j = 0; j < 7; j++, d.setDate(d.getDate() + 1)) if (d <= fin || cle(d) === cle(fin)) {
       const vu = vus.has(cle(d));
-      cases += `<rect x="${26 + s * 18}" y="${16 + j * 15}" width="15" height="12" rx="3"${vu ? ' class="vu"' : ""}><title>${d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}${vu ? " : passé" : ""}</title></rect>`;
+      cases += `<rect x="${26 + s * 18}" y="${16 + j * 15}" width="15" height="12" rx="3"${vu ? ' class="vu"' : ""}><title>${d.toLocaleDateString("fr-FR", { day: "numeric", month: "long" }).replace(PREMIER, "1er ")}${vu ? " : passé" : ""}</title></rect>`;
     }
   }
-  const b = ajouter(z, "div", undefined, "calendrier"), depuis = new Date(jours[0] + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  const b = ajouter(z, "div", undefined, "calendrier"), depuis = new Date(jours[0] + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }).replace(PREMIER, "1er ");
   b.innerHTML = `<h3>Ses passages</h3><svg viewBox="0 0 352 120" role="img" aria-label="Passé ${jours.length} jour${jours.length > 1 ? "s" : ""} depuis le ${depuis}">${moisTexte}<text x="0" y="26">lun.</text><text x="0" y="116">dim.</text>${cases}</svg>`;
   ajouter(b, "p", jours.length > 1 ? `Passé ${nf(jours.length)} jours différents depuis le ${depuis}.` : `Passé un seul jour, le ${depuis}.`);
 }
@@ -151,7 +152,7 @@ const Replay = (() => {
     $("r-frise").innerHTML = du.map(([t, n]) => `<i style="left:${(t - j) / 864}%;height:${Math.max(6, n / max * 100)}%"></i>`).join("");
     const pic = du.reduce((m, q) => q[1] > m[1] ? q : m, [0, 0]);
     $("r-note").textContent = pic[1] ? `Pointe : ${pic[1]} avions vers ${heureDe(pic[0])}` : "";
-    etat("replay", "Replay", `${new Date(j * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" })}, trafic enregistré`);
+    etat("replay", "Replay", `${new Date(j * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }).replace(PREMIER, "1er ")}, trafic enregistré`);
     aller((du.find(([t]) => t >= j + 6 * 3600) || du[0] || [j])[0]);
   }
   $("r-jouer").onclick = () => jouer(!lecture);
@@ -209,7 +210,7 @@ const PageCarnet = (() => {
     for (const m of d.mois) choix.add(new Option(nomMois(m), m));
     choix.value = d.choisi;
     choix.onchange = () => { moisChoisi = choix.value; afficherBilan(); };
-    const jour = (j, o = { weekday: "long", day: "numeric", month: "long" }) => new Date(j + "T12:00").toLocaleDateString("fr-FR", o);
+    const jour = (j, o = { weekday: "long", day: "numeric", month: "long" }) => new Date(j + "T12:00").toLocaleDateString("fr-FR", o).replace(PREMIER, "1er ");
     const meilleur = d.jours.reduce((m, x) => x[1] > m[1] ? x : m), j = d.journal;
     ajouter(tete, "p", `${d.jours.length} jour${d.jours.length > 1 ? "s" : ""} d’écoute, ${nf(Math.round(d.jours.reduce((s, x) => s + x[1], 0) / d.jours.length))} avions par jour en moyenne. Meilleure journée : ${jour(meilleur[0])}, ${nf(meilleur[1])} avions.`);
     const t = ajouter(z, "div", undefined, "tuiles");
@@ -336,6 +337,10 @@ async function detail_(hex, vol) {
   if (f.annee) v.push(["Construit en", f.annee]);
   v.push(["Type OACI", a.type || "–"], ["Hex", hex.toUpperCase()]);
   mesures(d.querySelector(".corps > dl"), v);
+  if (f.direct) {
+    const b = ajouter(d.querySelector(".corps > .actions"), "button", "Voir sur la carte");
+    b.type = "button"; b.onclick = async () => { b.disabled = true; if (!await voirSurCarte(hex)) b.textContent = "N’est plus reçu"; };
+  }
   for (const [nomSite, u] of [["ADS-B Exchange", `https://globe.adsbexchange.com/?icao=${encodeURIComponent(hex)}`]].concat(a.immat ? [["Planespotters", `https://www.planespotters.net/search?q=${encodeURIComponent(a.immat)}`]].concat(vol ? [FR24(a.immat)] : []) : [], vol?.indicatif ? [siteDuVol(vol)] : []))
     Object.assign(ajouter(d.querySelector(".corps > .actions"), "a", nomSite), { href: u, target: "_blank", rel: "noreferrer" });
   d.querySelector(".fermer").onclick = () => d.close();
@@ -372,7 +377,7 @@ async function records() {
   const r = d.records, g = $("st-records"), cartesR = [];
   for (const [cle, titre, unite, dec] of [["loin", "Le plus loin", " km", 0], ["haut", "Le plus haut", " ft", 0], ["rapide", "Le plus rapide", " km/h", 0]])
     if (r[cle]) cartesR.push(cartePhoto(r[cle], nf(r[cle].valeur, unite, dec), `${[r[cle].indicatif || r[cle].immat, r[cle].type].filter(Boolean).join(" · ")}, ${jourDe(r[cle].t)}`, titre));
-  const dateDe = (j) => new Date(j + "T12:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  const dateDe = (j) => new Date(j + "T12:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }).replace(PREMIER, "1er ");
   if (d.meilleur_jour) {
     const li = document.createElement("li"), b = ajouter(li, "div", undefined, "carte-jour");
     ajouter(b, "span", "Meilleure journée", "badge");
@@ -382,15 +387,12 @@ async function records() {
   }
   g.replaceChildren(...cartesR);
   if (!cartesR.length) vide(g, "Les records arrivent avec les premiers avions reçus.");
-  const max = Math.max(1, ...d.jours.map(([, n]) => n));
-  $("st-jours").replaceChildren(...d.jours.map(([j, n]) => {
-    const c = document.createElement("div");
-    c.title = `${dateDe(j)} : ${n} avions`;
-    ajouter(c, "span", nf(n));
-    ajouter(c, "i").style.height = `${n / max * 100}px`;
-    ajouter(c, "small", String(+j.slice(8)));
-    return c;
-  }));
+  // Les mêmes colonnes que la santé de l'antenne : 30 jours, et la valeur au toucher.
+  const par = new Map(d.jours), l = [], j = new Date();
+  j.setHours(12, 0, 0, 0); j.setDate(j.getDate() - 29);
+  for (let i = 0; i < 30; i++, j.setDate(j.getDate() + 1)) { const cle = cleJour(j); l.push([String(j.getDate()), par.get(cle) ?? null, dateDe(cle), i === 29 && par.has(cle) ? "journée en cours" : ""]); }
+  if (d.jours.length) colonnes($("st-jours"), l, { format: (v) => nf(v, v > 1 ? " avions" : " avion"), etiquettes: innerWidth < 700 ? 6 : 12, signaler: false });
+  else vide($("st-jours"), "Les premiers jours arrivent avec les premiers avions reçus.");
 }
 
 /* Lille-Lesquin */
@@ -428,7 +430,7 @@ function tour(d, pistes, oaci) {
   p.replaceChildren();
   barres(p, Object.entries(d.parts).sort((a, b) => b[1] - a[1]).map(([n, v]) => ["Piste " + n, v, nf(v / total * 100, " %")]));
   const b = BULLETIN[oaci];
-  $("a-parts-note").textContent = total ? `${nf(total)} mouvement${total > 1 ? "s" : ""} capté${total > 1 ? "s" : ""} depuis le ${new Date(d.depuis * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })}.${b ? " Pour comparer, l’aéroport comptait au 3e trimestre 2025 : " + Object.entries(b).sort((x, y) => y[1] - x[1]).map(([n, v]) => `${nf(v, " %", 1)} en piste ${n}`).join(" et ") + "." : ""}` : "Aucun mouvement capté pour l’instant.";
+  $("a-parts-note").textContent = total ? `${nf(total)} mouvement${total > 1 ? "s" : ""} capté${total > 1 ? "s" : ""} depuis le ${new Date(d.depuis * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }).replace(PREMIER, "1er ")}.${b ? " Pour comparer, l’aéroport comptait au 3e trimestre 2025 : " + Object.entries(b).sort((x, y) => y[1] - x[1]).map(([n, v]) => `${nf(v, " %", 1)} en piste ${n}`).join(" et ") + "." : ""}` : "Aucun mouvement capté pour l’instant.";
   $("a-remises").replaceChildren(...d.remises.map((x) => {
     const li = document.createElement("li"), e = ajouter(li, "button");
     e.type = "button";
@@ -524,7 +526,7 @@ function afficherJournal() {
   $("j-jours").replaceChildren(...[...jours].map(([j, x]) => {
     const s = document.createElement("section");
     s.className = "panneau vols";
-    const h = ajouter(s, "h2", new Date(j * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }) + " ");
+    const h = ajouter(s, "h2", new Date(j * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }).replace(PREMIER, "1er ") + " ");
     ajouter(h, "span", String(x.length));
     const ul = ajouter(s, "ul");
     for (const e of x) {

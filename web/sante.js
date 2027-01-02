@@ -2,13 +2,13 @@
 /* Santé de l'antenne, statistiques du trafic et mise à jour. */
 
 /* Des colonnes : [étiquette dessous, valeur ou null, texte complet, signalée]. Une valeur absente laisse un vide. */
-function colonnes(z, l, { format = nf, bas = 0, etiquettes = l.length } = {}) {
+function colonnes(z, l, { format = nf, bas = 0, etiquettes = l.length, signaler = true } = {}) {
   z.replaceChildren();
   const vs = l.map(([, v]) => v).filter((v) => v !== null), max = Math.max(...vs, bas + 1e-9), pas = Math.ceil(l.length / etiquettes);
   const c = ajouter(z, "div", undefined, "colonnes"), dit = ajouter(z, "p", "", "lecture"), haut = vs.length ? l.reduce((m, x) => x[1] !== null && (m === null || x[1] > m[1]) ? x : m, null) : null;
   const dire = (x) => { dit.textContent = x ? `${x[2]} : ${x[1] === null ? "pas de mesure" : format(x[1])}${x[3] ? `, ${x[3]}` : ""}` : ""; };
   l.forEach((x, i) => {
-    const b = ajouter(c, "button", undefined, x[3] ? "signalee" : undefined);
+    const b = ajouter(c, "button", undefined, x[3] && signaler ? "signalee" : undefined);
     b.type = "button";
     b.setAttribute("aria-label", `${x[2]} : ${x[1] === null ? "pas de mesure" : format(x[1])}${x[3] ? `, ${x[3]}` : ""}`);
     ajouter(b, "i").style.height = x[1] === null ? 0 : `${Math.max(2, (x[1] - bas) / (max - bas) * 100)}%`;
@@ -30,8 +30,8 @@ const Sante = (() => {
     if (vue === "jours") {
       const j = new Date(); j.setHours(12, 0, 0, 0); j.setDate(j.getDate() - 29);
       for (let i = 0; i < 30; i++, j.setDate(j.getDate() + 1)) {
-        const cle = `${j.getFullYear()}-${String(j.getMonth() + 1).padStart(2, "0")}-${String(j.getDate()).padStart(2, "0")}`, x = parDate.get(cle);
-        l.push([String(j.getDate()), x?.[m] ?? null, j.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }), x?.coupe_s >= 60 ? `coupée ${duree_(x.coupe_s)}` : ""]);
+        const cle = cleJour(j), x = parDate.get(cle);
+        l.push([String(j.getDate()), x?.[m] ?? null, j.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }).replace(PREMIER, "1er "), x?.coupe_s >= 60 ? `coupée ${duree_(x.coupe_s)}` : ""]);
       }
     } else {
       const fin = Math.floor(Date.now() / 3600000) * 3600;
@@ -49,7 +49,7 @@ const Sante = (() => {
     else if (d.tendance <= -30) dire("pan", `Réception en baisse de ${-d.tendance} % hier, à trafic égal. Vérifie l’antenne, son câble et ses connecteurs.`);
     else dire("ok", "Réception stable par rapport à tes habitudes.");
     const c = d?.coupures || [];
-    $("st-sante-note").textContent = d?.depuis ? `${c.length ? `${c.length} coupure${c.length > 1 ? "s" : ""} d’au moins une minute en 30 jours, ${duree_(c.reduce((s, x) => s + x.fin - x.debut, 0))} au total. ` : "Aucune coupure d’au moins une minute en 30 jours. "}Mesuré depuis le ${new Date(d.depuis * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }).replace(/^1 /, "1er ")}. Le signal est une moyenne : plus il est proche de 0, plus il est fort. Un jour vide : l’application ne mesurait pas.` : "";
+    $("st-sante-note").textContent = d?.depuis ? `${c.length ? `${c.length} coupure${c.length > 1 ? "s" : ""} d’au moins une minute en 30 jours, ${duree_(c.reduce((s, x) => s + x.fin - x.debut, 0))} au total. ` : "Aucune coupure d’au moins une minute en 30 jours. "}Mesuré depuis le ${new Date(d.depuis * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }).replace(PREMIER, "1er ")}. Le signal est une moyenne : plus il est proche de 0, plus il est fort. Un jour vide : l’application ne mesurait pas.` : "";
     $("st-coupures").replaceChildren(...c.slice(0, 6).map((x) => { const li = document.createElement("li"); ajouter(li, "span", quand(x.debut)); ajouter(li, "span", duree_(x.fin - x.debut)); ajouter(li, "small", RAISONS[x.etat] || x.etat); return li; }));
     dessiner();
   }
@@ -79,10 +79,9 @@ const Statistiques = (() => {
     const J = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"], [, gj, nj] = panneau("Jours de la semaine", "");
     if (d.semaine.some((v) => v !== null)) { colonnes(gj, d.semaine.map((v, i) => [J[i].slice(0, 3), v, J[i]]), { format: (v) => nf(v, " avions en moyenne") }); nj.textContent = `Moyenne sur ${d.jours} jour${d.jours > 1 ? "s" : ""} complet${d.jours > 1 ? "s" : ""}.`; }
     else nj.textContent = "Il faut au moins un jour complet.";
-    const nom = (m, o) => new Date(m + "-15T12:00").toLocaleDateString("fr-FR", o), [, gm, nm] = panneau("Mois par mois", "");
+    const nom = (m, o) => new Date(m + "-15T12:00").toLocaleDateString("fr-FR", o).replace(PREMIER, "1er "), [, gm, nm] = panneau("Mois par mois", "");
     if (d.mois.length) {
-      colonnes(gm, d.mois.map((m) => [nom(m.mois, { month: "short" }), m.par_jour, nom(m.mois, { month: "long", year: "numeric" }), `${nf(m.avions)} avions différents en ${m.jours} jour${m.jours > 1 ? "s" : ""}`]), { format: (v) => nf(v, " avions par jour") });
-      for (const b of gm.querySelectorAll(".signalee")) b.classList.remove("signalee");
+      colonnes(gm, d.mois.map((m) => [nom(m.mois, { month: "short" }), m.par_jour, nom(m.mois, { month: "long", year: "numeric" }), `${nf(m.avions)} avions différents en ${m.jours} jour${m.jours > 1 ? "s" : ""}`]), { format: (v) => nf(v, " avions par jour"), signaler: false });
       nm.textContent = "Avions par jour en moyenne. Un mois incomplet se compare quand même.";
     } else nm.textContent = "Les mois s’ajouteront avec le temps.";
     for (const [titre, l] of [["Compagnies", d.compagnies], ["Modèles", d.modeles]]) {

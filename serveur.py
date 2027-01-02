@@ -731,6 +731,8 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                 elif m[2]:
                     self._json(terrains.meteo(m[1], time.time()))
                 else:
+                    if carnet and carnet.aeroport and carnet.aeroport.oaci == m[1]:
+                        a["nom"] = carnet.aeroport.nom  # le même nom que dans sa page
                     a["ville"] = VILLES.get(a["ville"], a["ville"])
                     self._json({"aeroport": a, "autour": aeroports.autour(a, fusionner(sources)["avions"])})
             elif chemin == "/api/station":
@@ -747,7 +749,7 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                 elif avion and fiches:
                     # Le trajet vient d'un service extérieur parfois lent : la fiche ne l'attend pas.
                     self._json({**fiches.identite(avion), "trajet": fiches.trajet(avion["indicatif"], avion["lat"], avion["lon"], False), "carnet": note and {**note, "jours": carnet.jours_de(code)},
-                                "remarquable": fiches.genre(code)})
+                                "remarquable": fiches.genre(code), "direct": "source" in avion})
                 else:
                     self._introuvable()
             elif carnet and chemin == "/api/carnet":

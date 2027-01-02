@@ -2,6 +2,8 @@
 const $ = (id) => document.getElementById(id);
 const nf = (n, u = "", d = 0) => n === null || n === undefined ? "–" : n.toLocaleString("fr-FR", { maximumFractionDigits: d }) + u;
 const RAD = Math.PI / 180;
+/* Le premier du mois : « 1er janvier », jamais « 1 janvier ». */
+const PREMIER = /(?<!\d)1 (?=\p{L})/u;
 const URGENCES = { 7500: "intervention illicite", 7600: "panne radio", 7700: "urgence" };
 
 /* Thème : automatique, clair, sombre */
@@ -24,6 +26,7 @@ let auto = true;
 /* `maison` : centre configuré, près de l'antenne. `centre` : le point d'où partent les distances, la maison ou moi. */
 let carte, maison = null, centre = null, portee = 100, choisi = null, tous = [], anneaux, cercles = true, cadree = true;
 const marqueurs = new Map();
+let foule = 1;
 const lignes = new Map();
 
 /* Lecture d'un avion */
@@ -109,7 +112,7 @@ function creerMarqueur(a) {
   const racine = m.getElement();
   racine.replaceChildren(...el.children);
   m.taille = Silhouettes.pixels(a.classe, a.type);
-  racine.style.setProperty("--t", m.taille + "px");
+  racine.style.setProperty("--t0", m.taille + "px");
   racine.setAttribute("aria-label", nom(a));
   marqueurs.set(a.hex, m);
   return m;
@@ -152,7 +155,7 @@ function placerEtiquettes() {
     if (!m) continue;
     const e = m.getElement().querySelector(".etiquette");
     e.style.visibility = "";
-    items.push({ a, e, t: m.taille / 2, p: carte.latLngToContainerPoint(m.getLatLng()) });
+    items.push({ a, e, t: m.taille * foule / 2, p: carte.latLngToContainerPoint(m.getLatLng()) });
   }
   for (const i of items) { i.w = i.e.offsetWidth; i.h = i.e.offsetHeight; }
   const rang = (i) => (i.a.hex === choisi ? 2 : 0) + (urgence(i.a) ? 1 : 0);
@@ -360,7 +363,7 @@ function fiche() {
     [enNiveau(a) ? "Niveau de vol" : (a.corrigee ?? null) === null ? "Altitude" : "Altitude corrigée", altitude(a)], ["Vitesse sol", nf(a.vitesse_kt === null ? null : a.vitesse_kt * 1.852, " km/h")], ["Distance", nf(a.km, " km", 1)],
     ["Vertical (ft/min)", nf(a.vario_ft_min)], ["Cap", nf(a.cap, "°")], ["Squawk", a.squawk || "–"],
   ]);
-  const act = $("f-actions"), clefA = [a.hex, a.indicatif, a.position_recente].join();
+  const act = $("f-actions"), clefA = [a.hex, a.indicatif, a.immat || plus.immat, a.position_recente].join();
   if (act.dataset.clef !== clefA) {
     act.dataset.clef = clefA;
     act.replaceChildren();
@@ -369,8 +372,10 @@ function fiche() {
       s.type = "button"; s.id = "suivre";
       s.onclick = () => { suivi = !suivi; suivre(); fiche(); };
     }
+    const immat = a.immat || plus.immat;
     const sites = [["ADS-B Exchange", `https://globe.adsbexchange.com/?icao=${encodeURIComponent(a.hex)}`]];
     if (a.indicatif) sites.push(["Flightradar24", `https://www.flightradar24.com/${encodeURIComponent(a.indicatif)}`]);
+    if (immat) sites.push(["Planespotters", `https://www.planespotters.net/search?q=${encodeURIComponent(immat)}`]);
     for (const [n, u] of sites) Object.assign(ajouter(act, "a", n), { href: u, target: "_blank", rel: "noreferrer" });
   }
   if ($("suivre")) { $("suivre").textContent = suivi ? "Suivi en cours" : "Suivre"; $("suivre").setAttribute("aria-pressed", suivi); }
@@ -423,6 +428,20 @@ function bandeau() {
   });
 }
 
+/* Depuis une autre page : ouvre la carte sur cet avion, s'il est encore reçu. */
+async function voirSurCarte(hex) {
+  let a = null;
+  try { a = await Recherche.parHex(hex); } catch {}
+  if (!a) return false;
+  $("detail").close();
+  if (page === "replay") ouvrir("carte");
+  // Il entre dans la page avant la prochaine demande : le serveur continue alors de l'envoyer.
+  if (!tous.some((x) => x.hex === hex)) { tous.push(a); ranger(); }
+  auto = false; choisi = hex;
+  if (page !== "carte") ouvrir("carte");
+  choisir(hex);
+  return true;
+}
 $("auto").onclick = () => { auto = !auto; if (auto) choisi = null; afficher(); };
 
 /* Entre deux relevés, les avions avancent selon leur vitesse et leur cap. */
@@ -460,7 +479,7 @@ function trier(x, y) {
   return (typeof a === "string" ? a.localeCompare(b) : a - b) * tri.sens;
 }
 function liste(visibles) {
-  $("trafic-titre").textContent = `Trafic : ${visibles.length} sur ${page === "replay" ? tous.length : total}`;
+  $("trafic-titre").textContent = `Liste des avions : ${visibles.length} sur ${page === "replay" ? tous.length : total}`;
   for (const b of document.querySelectorAll("[data-tri]")) {
     if (b.dataset.tri === tri.cle) b.parentElement.setAttribute("aria-sort", tri.sens > 0 ? "ascending" : "descending");
     else b.parentElement.removeAttribute("aria-sort");
@@ -489,10 +508,19 @@ function liste(visibles) {
   });
 }
 
+/* Beaucoup d'avions sur une petite carte : les silhouettes rapetissent pour ne pas se recouvrir. */
+function tailleSelonFoule(l) {
+  const t = carte.getSize(), ici = l.filter((a) => carte.getBounds().contains([a.lat, a.lon])).length;
+  const k = l.length > Masse.SEUIL || !ici ? 1 : Math.max(.6, Math.min(1, Math.sqrt(t.x * t.y / ici) / 60));
+  if (Math.abs(k - foule) < .06 && k < 1) return;   // un avion de plus ou de moins ne change pas toutes les tailles
+  foule = k;
+  $("carte").style.setProperty("--k", k.toFixed(2));
+}
 /* Seuls les avions proches du cadre sont dessinés : le flux agrégé en compte des centaines. */
 function dessinerCarte(poses = tous.filter((a) => a.position_recente && garde(a))) {
   const cadre = carte.getBounds().pad(.15);
   const dessines = poses.filter((a) => cadre.contains([a.lat, a.lon]));
+  tailleSelonFoule(dessines);
   const seuls = Masse.trier(dessines);
   const hexs = new Set(seuls.map((a) => a.hex));
   for (const hex of [...marqueurs.keys()]) if (!hexs.has(hex)) retirer(hex);
@@ -563,6 +591,9 @@ function ouvrir(p) {
   $("replay").hidden = p !== "replay";
   if (p !== "journal") clearTimeout(suiteJournal);
   if (avant === "replay" || p === "replay") { tous = []; choisi = null; auto = true; Replay.fermer(); }
+  if (avant !== p) scrollTo(0, 0);   // sur téléphone, toutes les pages partagent le même défilement
+  // Le replay ne garde ni les codes d'urgence ni la source : ces filtres n'y trouveraient rien.
+  for (const o of $("filtre").querySelectorAll('[value="urgence"], [value^="source:"]')) { o.disabled = p === "replay"; if (o.disabled && o.selected) $("filtre").value = "tous"; }
   if (surCarte) { carte.invalidateSize(); Calques.page(); }
   if (p === "replay") Replay.ouvrir();
   else if (p === "carnet") PageCarnet.ouvrir();
@@ -613,7 +644,7 @@ async function station() {
 let versionPage = null;
 async function versions() {
   const liste = await lireJSON("/versions.json"), v = liste[0];
-  const jour = (d) => new Date(d + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }).replace(/^1 /, "1er ");
+  const jour = (d) => new Date(d + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }).replace(PREMIER, "1er ");
   const ancienne = versionPage !== null && versionPage !== v.version;
   $("st-version").textContent = `Version ${v.version}`;
   $("st-date").textContent = ancienne ? `Installée sur la machine. Cette page affiche encore la version ${versionPage}.` : `Du ${jour(v.date)}`;
@@ -653,7 +684,7 @@ function majSources(sources) {
   if (!noms.length) return;
   const g = ajouter($("filtre"), "optgroup");
   g.id = "par-source"; g.label = "Source";
-  for (const n of noms) g.append(new Option(nomSource(n), "source:" + n));
+  for (const n of noms) g.append(Object.assign(new Option(nomSource(n), "source:" + n), { disabled: page === "replay" }));
 }
 function detailSource(s, n) {
   if (s.etat === "simulation") return `${n} avions de ton fichier, mouvement simulé`;
@@ -763,7 +794,7 @@ async function demarrer() {
   Favoris.charger();
   Calques.demarrer(c.espaces);
   let taille;
-  new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); Monde.borner(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
+  new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { if (!$("carte").offsetWidth) return; carte.invalidateSize(); Monde.borner(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
   // Un zoom ou un déplacement à la main change la vue, pas la portée choisie.
   carte.on("zoomstart dragstart", () => { cadree = false; });
   let arret;
