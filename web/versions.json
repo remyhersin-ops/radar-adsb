@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.6",
+    "date": "2027-01-02",
+    "nouveautes": [
+      "Lesquin : « Revoir les 2 derniers jours », sous le tableau, montre les arrivées et départs passés, annulations comprises",
+      "Lesquin : un vol retiré du tableau au moment de partir ou d’arriver y reste 3 heures, « en cours » puis « Décollé » ou « Atterri » dès que ton antenne le voit"
+    ]
+  },
+  {
     "version": "1.5",
     "date": "2027-01-02",
     "nouveautes": [

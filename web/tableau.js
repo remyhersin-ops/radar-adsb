@@ -14,6 +14,8 @@ const Tableau = (() => {
     if (v.situation === "deroute") return ["Dérouté", "panne"];
     if (v.situation === "pose") return ["Atterri", "fini"];
     if (v.situation === "parti") return ["Décollé", "fini"];
+    if (v.situation === "en_cours") return [`${v.sens === "depart" ? "Départ" : "Arrivée"} en cours`, "envol"];
+    if (v.situation === "non_confirme") return [v.sens === "depart" ? "Départ non confirmé" : "Arrivée non confirmée", "fini"];
     if (retard >= RETARD_S) return [`${v.situation === "en_vol" ? "En vol, retard" : "Retard"} ${duree(retard)}`, "retard"];
     if (v.situation === "en_vol") return ["En vol", "envol"];
     return v.retard_origine ? ["Départ retardé", "retard"] : ["Prévu", "prevu"];
@@ -82,11 +84,11 @@ const Tableau = (() => {
   }
 
   function dessiner(z, d) {
-    const tz = d.fuseau || "UTC", choix = z._choix ||= { sens: "arrivee", tout: false };
+    const tz = d.fuseau || "UTC", choix = z._choix ||= { sens: "arrivee", tout: false, passe: false };
     if (!d[choix.sens]) choix.sens = Object.keys(SENS).find((s) => d[s]);
     const s = d[choix.sens];
     z.replaceChildren();
-    ajouter(z, z.dataset.titre || "h2", "Tableau des vols");
+    ajouter(z, z.dataset.titre || "h2", d.passe ? "Vols des 2 derniers jours" : "Tableau des vols");
     const g = ajouter(z, "div", undefined, "segments");
     g.setAttribute("role", "group"); g.setAttribute("aria-label", "Sens");
     for (const [cle, nom] of Object.entries(SENS)) if (d[cle]) {
@@ -95,7 +97,8 @@ const Tableau = (() => {
       b.onclick = () => { choix.sens = cle; choix.tout = false; dessiner(z, d); z.querySelector(`[data-sens="${cle}"]`).focus(); };
     }
     // Les vols déjà passés sont en tête : la liste courte montre toujours les prochains.
-    const court = COURT + s.vols.filter((v) => v.reel).length, u = ajouter(z, "ul"), vols = choix.tout ? s.vols : s.vols.slice(0, court);
+    if (d.passe) ajouter(z, "p", "Du plus récent au plus ancien." + (d.depuis < Date.now() / 1000 - 2 * 86400 ? "" : ` Annonces suivies depuis le ${jour(d.depuis, tz)} à ${heure(d.depuis, tz)} : avant, seuls les vols captés par ton antenne sont connus.`), "note");
+    const court = d.passe ? 2 * COURT : COURT + s.vols.filter((v) => v.reel || ["en_cours", "non_confirme"].includes(v.situation)).length, u = ajouter(z, "ul"), vols = choix.tout ? s.vols : s.vols.slice(0, court);
     let avant = jour(Date.now() / 1000, tz);
     for (const v of vols) {
       const j = jour(v.reel || v.prevu || v.estime, tz);
@@ -103,11 +106,21 @@ const Tableau = (() => {
       avant = j;
       u.append(ligne(v, d));
     }
-    if (!s.vols.length) vide(u, "Aucun vol annoncé pour l’instant.");
+    if (!s.vols.length) vide(u, d.passe ? "Aucun vol terminé pour l’instant." : "Aucun vol annoncé pour l’instant.");
     if (s.vols.length > court) {
       const b = ajouter(z, "button", choix.tout ? "Réduire" : `Voir les ${s.vols.length} vols`, "suite");
       b.type = "button";
       b.onclick = () => { choix.tout = !choix.tout; dessiner(z, d); z.querySelector(".suite").focus(); };
+    }
+    if (d.depuis) {
+      const b = ajouter(z, "button", d.passe ? "Revenir au tableau" : "Revoir les 2 derniers jours", "suite");
+      b.type = "button"; b.dataset.passe = "";
+      b.onclick = async () => {
+        b.disabled = true; choix.passe = !d.passe; choix.tout = false;
+        await poser(z, d.ici.oaci);
+        z.querySelector("[data-passe]").disabled = false;
+        z.scrollIntoView({ block: "start" }); z.querySelector("[data-passe]").focus({ preventScroll: true });
+      };
     }
     if (s.vols.some((v) => v.hors)) ajouter(z, "p", "En violet : capté par ton antenne, mais absent du tableau.", "note hors");
     const note = [d.etat === "panne" ? `${d.erreur}.` : "", s.a ? `${s.ancien || d.etat === "panne" ? "Dernier relevé, peut-être dépassé" : "Relevé"} : ${jourDe(s.a) === jourDe(Date.now() / 1000) ? "" : jourDe(s.a) + " "}${heureDe(s.a)}.` : "", "Données Flightradar24, lues dans ton Home Assistant."];
@@ -117,7 +130,7 @@ const Tableau = (() => {
   /* Remplit la zone et renvoie vrai si un tableau existe pour cet aéroport. */
   async function poser(z, oaci) {
     let d;
-    try { d = await lireJSON(`/api/terrain/${encodeURIComponent(oaci)}/tableau`); } catch { return !z.hidden; }
+    try { d = await lireJSON(`/api/terrain/${encodeURIComponent(oaci)}/tableau${z._choix?.passe ? "?passe=1" : ""}`); } catch { return !z.hidden; }
     const utile = !!(d.arrivee || d.depart), panne = d.etat === "panne";
     z.hidden = !utile && !(panne && z.dataset.panne);
     if (utile) dessiner(z, d);
