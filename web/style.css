@@ -99,14 +99,15 @@ aside { display: grid; gap: 10px; align-content: start; min-width: 0; }
 .trajet div:last-child { text-align: right; }
 .trajet i { height: 2px; background: linear-gradient(90deg, var(--accent), var(--trait)); }
 
+#f-ecran { margin-top: 12px; cursor: pointer; }
 /* Écran de vol : toujours sombre, comme dans un cockpit */
-#f-ecran { margin-top: 12px; border-radius: 14px; background: #060a11; border: 1px solid #26354a; padding: 6px; }
-#f-ecran svg { display: block; width: 100%; height: auto; fill: #e8effa; font: 600 12px system-ui, sans-serif; font-variant-numeric: tabular-nums; }
-#f-ecran .bande { fill: #1a2536; rx: 8px; } #f-ecran .trait { stroke: #d6e2f0; stroke-width: 1.4; fill: none; }
-#f-ecran .horizon { stroke: #fff; stroke-width: 2; } #f-ecran .petit { font-size: 10px; } #f-ecran .titre { font-size: 11px; fill: #a9bdd5; }
-#f-ecran .valeur { fill: #000; stroke: #e8effa; stroke-width: 1.4; } #f-ecran .gros { font-size: 16px; font-weight: 750; }
-#f-ecran .cible { fill: #f07bff; } #f-ecran .repere { fill: #ffd34d; } #f-ecran .maquette { stroke: #ffd34d; stroke-width: 4; fill: none; stroke-linejoin: round; }
-#f-ecran .cardinal { fill: #65d6ff; font-size: 14px; } #f-ecran .vario { stroke: #5be08f; stroke-width: 4; } #f-ecran .vplein { fill: #5be08f; } #f-ecran .sourd { fill: #a9bdd5; }
+.ecran { border-radius: 14px; background: #060a11; border: 1px solid #26354a; padding: 6px; }
+.ecran svg { display: block; width: 100%; height: auto; fill: #e8effa; font: 600 12px system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.ecran .bande { fill: #1a2536; rx: 8px; } .ecran .trait { stroke: #d6e2f0; stroke-width: 1.4; fill: none; }
+.ecran .horizon { stroke: #fff; stroke-width: 2; } .ecran .petit { font-size: 10px; } .ecran .titre { font-size: 11px; fill: #a9bdd5; }
+.ecran .valeur { fill: #000; stroke: #e8effa; stroke-width: 1.4; } .ecran .gros { font-size: 16px; font-weight: 750; }
+.ecran .cible { fill: #f07bff; } .ecran .repere { fill: #ffd34d; } .ecran .maquette { stroke: #ffd34d; stroke-width: 4; fill: none; stroke-linejoin: round; }
+.ecran .cardinal { fill: #65d6ff; font-size: 14px; } .ecran .vario { stroke: #5be08f; stroke-width: 4; } .ecran .vplein { fill: #5be08f; } .ecran .sourd { fill: #a9bdd5; }
 
 #f-identite h3 { font-size: 14px; margin: 14px 0 0; }
 .echelle { display: block; width: 100%; height: auto; margin-top: 8px; fill: var(--accent); font: 600 12px system-ui, sans-serif; }
@@ -424,3 +425,44 @@ body.pose .avion { pointer-events: none !important; }
   body[data-page="carte"] .zone, body:not([data-page]) .zone { height: clamp(340px, calc(100dvh - 330px), 620px); }
 }
 .leaflet-container path.trace { stroke-width: 4; stroke-opacity: .9; }
+
+/* Instruments : couleurs propres à chaque présentation */
+.ecran .mode { fill: none; stroke: #33445a; } .ecran .mode.actif { stroke: #5be08f; fill: #0d2b1c; }
+.ecran .nom-mode { fill: #8fa3ba; font-size: 11px; } .ecran .nom-mode.actif { fill: #7bf0a8; }
+.ecran .texte-cible, .ecran .mach { font-size: 12px; } .ecran .mach { fill: #7bf0a8; }
+.ecran .foi { stroke: #ffd34d; stroke-width: 2.5; fill: none; }
+.ecran .tendance { stroke: #5be08f; stroke-width: 2.5; fill: none; } .ecran .tete-tendance { fill: #5be08f; }
+.ecran .ils { fill: #f07bff; stroke: #060a11; stroke-width: 1; } .ecran .point { fill: none; stroke: #fff; stroke-width: 1.4; }
+.ecran .texte-cible { fill: #f07bff; } .ecran .maquette.fine { stroke-width: 3; }
+.ecran .airbus .bande { fill: #47525f; rx: 0; } .ecran .airbus .valeur { stroke: #ffd34d; } .ecran .airbus .gros { fill: #7bf0a8; }
+.ecran .airbus .cible, .ecran .airbus .texte-cible { fill: #4fe3ff; } .ecran .airbus .tendance { stroke: #ffd34d; } .ecran .airbus .tete-tendance { fill: #ffd34d; }
+.ecran .airbus .cardinal { fill: #fff; }
+.ecran .ronds .bande { fill: #10161f; stroke: #5d6d80; stroke-width: 2; } .ecran .bord { fill: none; stroke: #5d6d80; stroke-width: 2; }
+.ecran .titre-cadran { font-size: 9px; fill: #a9bdd5; } .ecran .lecture { font-size: 13px; font-weight: 750; fill: #ffd34d; paint-order: stroke; stroke: #10161f; stroke-width: 3px; }
+.ecran .aiguille { fill: #fff; stroke: #10161f; stroke-width: .6; } .ecran .moyeu { fill: #8fa3ba; } .ecran .ronds .cardinal { font-size: 11px; }
+.ecran .fond-nav { fill: #04070c; stroke: #d6e2f0; stroke-width: 1.4; } .ecran .anneau { fill: none; stroke: #6d7f95; stroke-dasharray: 4 5; }
+.ecran .chemin { fill: none; stroke: #5be08f; stroke-width: 1.8; stroke-opacity: .75; } .ecran .route-nav { stroke: #5be08f; stroke-width: 2.4; }
+.ecran .losange-route { fill: none; stroke: #5be08f; stroke-width: 2; } .ecran .cap-choisi { stroke: #4fe3ff; stroke-width: 1.3; stroke-dasharray: 5 4; } .ecran .nd .cible { fill: #4fe3ff; }
+.ecran .nd .cardinal { font-size: 12px; }
+.ecran .vent-texte { fill: #7bf0a8; font-size: 11px; } .ecran .vent-fleche { fill: none; stroke: #7bf0a8; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ecran .piste-nav { stroke: #fff; stroke-width: 3.5; } .ecran .prolonge { stroke: #a9bdd5; stroke-width: 1; stroke-dasharray: 7 5; } .ecran .nom-piste { fill: #f0a8ff; font-size: 11px; }
+.ecran .voisin { fill: #04070c; stroke: #fff; stroke-width: 1.5; } .ecran .voisin.pres { fill: #fff; } .ecran .ecart { font-size: 10px; paint-order: stroke; stroke: #04070c; stroke-width: 2.5px; }
+#f-cockpit { display: block; width: calc(100% - 26px); min-height: 44px; margin-top: 8px; background: var(--choix); border-color: var(--accent); color: var(--accent); font-weight: 650; }
+#fiche #f-approche { margin-top: 8px; color: var(--texte); font-weight: 600; }
+
+/* Cockpit plein écran : toujours sombre */
+body.en-cockpit { overflow: hidden; }
+#cockpit { position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column; gap: 8px; background: #05080e; color: #e8effa; color-scheme: dark;
+  padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+.k-barre { display: flex; align-items: center; gap: 8px; }
+.k-barre > div { flex: 1; min-width: 0; } .k-barre strong, .k-barre span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-barre strong { font-size: 20px; line-height: 1.15; } .k-barre span { font-size: 12px; color: #a9bdd5; }
+.k-barre label { font-size: 11px; color: #a9bdd5; } .k-barre select { display: block; min-height: 30px; padding: 0 4px; font-size: 14px; }
+.k-barre select, .k-barre button { background: #141e2e; color: #e8effa; border-color: #33445a; } .k-barre button { min-height: 44px; padding: 0 14px; font-weight: 650; }
+.k-ecrans { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.k-ecrans .ecran { min-width: 0; min-height: 0; overflow: hidden; } #cockpit .ecran svg { height: 100%; }
+#k-note { min-height: 18px; font-size: 13px; text-align: center; color: #a9bdd5; } #k-note.approche { color: #f0a8ff; font-weight: 650; }
+#cockpit.perdu .k-ecrans { opacity: .4; } #cockpit.perdu #k-note { color: #ffcb78; font-weight: 650; }
+@media (orientation: portrait) { .k-ecrans { grid-template-columns: 1fr; grid-template-rows: 268fr 330fr; } #k-note { min-height: 54px; } }
+@media (max-height: 440px) { .k-barre strong { font-size: 16px; } .k-barre label { display: flex; align-items: center; gap: 5px; } .k-barre button { min-height: 34px; } #cockpit { gap: 4px; } #k-note { font-size: 12px; min-height: 0; } }
+@media (max-width: 420px) { .k-barre button { padding: 0 10px; } .k-barre select { max-width: 92px; } }

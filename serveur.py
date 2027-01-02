@@ -53,6 +53,8 @@ FICHIERS = {
     "/repere.js": ("web/repere.js", "text/javascript; charset=utf-8"),
     "/types.js": ("web/types.js", "text/javascript; charset=utf-8"),
     "/instruments.js": ("web/instruments.js", "text/javascript; charset=utf-8"),
+    "/navigation.js": ("web/navigation.js", "text/javascript; charset=utf-8"),
+    "/cockpit.js": ("web/cockpit.js", "text/javascript; charset=utf-8"),
     "/masse.js": ("web/masse.js", "text/javascript; charset=utf-8"),
     "/monde.js": ("web/monde.js", "text/javascript; charset=utf-8"),
     "/pistes.json": ("web/pistes.json", "application/json; charset=utf-8"),
@@ -66,7 +68,8 @@ FICHIERS = {
 
 # Mesures techniques recopiées telles quelles quand l'avion les émet.
 TECHNIQUE = ("ias", "tas", "mach", "roll", "true_heading", "wd", "ws", "oat", "nav_altitude_mcp",
-             "nav_heading", "nav_qnh", "alt_geom", "geom_rate", "rssi", "messages", "nac_p")
+             "nav_altitude_fms", "nav_heading", "mag_heading", "track_rate", "nav_qnh", "alt_geom", "geom_rate", "rssi", "messages", "nac_p")
+MODES = ("autopilot", "vnav", "althold", "approach", "lnav", "tcas")
 
 # Noms donnés en anglais par les services de trajets.
 VILLES = {"Geneva": "Genève", "London": "Londres", "Barcelona": "Barcelone", "Seville": "Séville", "Lisbon": "Lisbonne",
@@ -131,6 +134,9 @@ def normaliser(brut, source, retard=0):
         "position_age_s": None,
         "position_recente": False,
     }
+    # Absent : modes non transmis. Liste vide : transmis, aucun engagé.
+    if isinstance(brut.get("nav_modes"), list):
+        avion["tech"]["nav_modes"] = [m for m in MODES if m in brut["nav_modes"]]
     if pos:
         age = pos[2] + retard
         avion.update(lat=pos[0], lon=pos[1], position_age_s=round(age, 1),
@@ -802,6 +808,8 @@ def main():
             carnet = Carnet(Path(config["dossier_donnees"]) / "carnet.db", sources, fusionner, fiches,
                             config.get("aeroport"), config.get("replay_jours", 7))
         carte, racine = config.get("carte", {}), None
+        if config.get("aeroport"):
+            carte["aeroport"] = {c: config["aeroport"][c] for c in ("oaci", "altitude_ft", "pistes")}
         sur, dossier = config.get("https_port"), Path(args.config).parent / "certificat"
         serveur_sur = None
         if sur and certificat.adresse(dossier):

@@ -342,7 +342,10 @@ function fiche() {
     const bout = (p) => { const d = ajouter(tr, "div"); ajouter(d, "strong", p.code || "?"); ajouter(d, "span", p.ville || ""); };
     bout(plus.trajet[0]); ajouter(tr, "i"); bout(plus.trajet.at(-1));
   }
-  $("f-ecran").innerHTML = Instruments.dessiner({ ...a, altitude_ft: lue(a) });
+  $("f-ecran").innerHTML = Instruments.dessiner({ ...a, affichee: lue(a) });
+  const ap = Approche.calculer(a);
+  $("f-approche").hidden = !ap;
+  if (ap) $("f-approche").textContent = Approche.phrase(ap);
   mesures($("f-mesures"), [
     [enNiveau(a) ? "Niveau de vol" : (a.corrigee ?? null) === null ? "Altitude" : "Altitude corrigée", altitude(a)], ["Vitesse sol", nf(a.vitesse_kt === null ? null : a.vitesse_kt * 1.852, " km/h")], ["Distance", nf(a.km, " km", 1)],
     ["Vertical (ft/min)", nf(a.vario_ft_min)], ["Cap", nf(a.cap, "°")], ["Squawk", a.squawk || "–"],
@@ -420,7 +423,7 @@ function avancer(a, s) {
   return [a.lat + km / 111.195 * Math.cos(a.cap * RAD), a.lon + km / (111.195 * Math.cos(a.lat * RAD)) * Math.sin(a.cap * RAD)];
 }
 function mouvement() {
-  if (!document.hidden && page === "carte" && carte && !carte._animatingZoom && !calme.matches) {
+  if (!document.hidden && !Cockpit.ouvert && page === "carte" && carte && !carte._animatingZoom && !calme.matches) {
     // Jamais plus de 15 s d'avance sur le dernier relevé.
     const s = Math.min(15, (performance.now() - recuA) / 1000);
     for (const a of tous) {
@@ -430,7 +433,7 @@ function mouvement() {
       const p = avancer(a, age), t = m.vecteur.getLatLngs();
       m.setLatLng(p);
       if (t.length) m.vecteur.setLatLngs([p, avancer({ ...a, lat: p[0], lon: p[1] }, 60 * $("vecteurs").value)]);
-      if (a.hex === choisi && a.vario_ft_min && a.altitude_ft !== null) $("f-ecran").innerHTML = Instruments.dessiner({ ...a, altitude_ft: lue(a) + a.vario_ft_min / 60 * s });
+      if (a.hex === choisi && a.vario_ft_min && a.altitude_ft !== null) $("f-ecran").innerHTML = Instruments.dessiner({ ...a, altitude_ft: a.altitude_ft + a.vario_ft_min / 60 * s, affichee: lue(a) + a.vario_ft_min / 60 * s });
     }
     Masse.avancer();
     Trace.avancer();
@@ -493,7 +496,7 @@ function compterFiltres() {
 }
 function afficher() {
   compterFiltres();
-  if (!tous.some((a) => a.hex === choisi)) { choisi = null; auto = true; }
+  if (!Cockpit.ouvert && !tous.some((a) => a.hex === choisi)) { choisi = null; auto = true; }
   if (auto) {
     // La fiche montre l'avion qui passe au plus près. 1 km de marge évite les va-et-vient.
     const ici = tous.find((a) => a.hex === choisi), pres = tous.find((a) => a.position_recente && !a.au_sol) || tous[0];
@@ -643,8 +646,9 @@ async function lireJSON(url) {
    puis on trie ici : ma position ne quitte pas l'appareil. */
 function adresseAvions() {
   const p = new URLSearchParams();
-  const large = ailleurs() || limite() === Infinity;
-  if (large) {
+  const large = ailleurs() || limite() === Infinity, zone = Cockpit.zone();
+  if (zone) p.set("vue", zone);
+  else if (large) {
     // Loin de chez soi, seuls les avions de la vue sont demandés, arrondis au degré.
     const v = carte.getBounds().pad(.15);
     p.set("vue", [Math.floor(v.getSouth()), Math.floor(v.getWest()), Math.ceil(v.getNorth()), Math.ceil(v.getEast())].join());
@@ -673,6 +677,7 @@ async function actualiser(unique) {
       const premier = !tous.length && d.avions.length;
       tous = d.avions.map((a) => ({ ...a, classe: Avions.classe(a), pays: Avions.pays(a) }));
       ranger();
+      Instruments.noter(tous.find((a) => a.hex === choisi), recuA / 1000);
       const s = d.sources[0];
       majSources(d.sources);
       const compte = (x) => x.avions ?? tous.filter((a) => [a.source, ...(a.aussi || [])].includes(x.nom)).length;
@@ -717,6 +722,8 @@ async function demarrer() {
   anneaux = L.layerGroup().addTo(carte);
   Monde.demarrer();
   cadrer(portee);
+  Approche.regler(c.aeroport);
+  Cockpit.demarrer();
   Repere.demarrer(c.adresse_sure);
   let taille;
   new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { carte.invalidateSize(); Monde.borner(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
