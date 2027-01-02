@@ -3,10 +3,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RACINE))
+import aeroports
 import calques
 import carnet
 import certificat
 import configurer
+import maj
 import recompter
 import relief
 import sauvegarde
@@ -582,11 +584,164 @@ class Memoire(unittest.TestCase):
         self.assertEqual([db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("favoris", "brouillage")], [1, 0])
         db.close()
 
+    def test_sante(self):
+        T = 1_700_000_000 // 3600 * 3600
+        class S:
+            etat, station = "connectee", serveur.Station()
+            def lire(s): return {"etat": s.etat}, [serveur.normaliser(b, "locale") for b in ([self.avion(rssi=-20)] if s.etat == "connectee" else [])]
+        s = S()
+        self.carnet.sources = [s]
+        for i in range(0, 1200, 5):
+            s.etat = "coupee" if 600 <= i < 900 or i == 1000 else "connectee"
+            s.station.total += 50 if s.etat == "connectee" else 0
+            self.carnet.observer(T + i)
+        self.carnet.ecrire(T + 1200)
+        d = self.carnet.sante(T + 1200)
+        h, = d["heures"]
+        self.assertEqual((h["coupe_s"], h["actif_s"], h["signal"]), (305, 890, -20))
+        self.assertAlmostEqual(h["debit"], 10, delta=.2)
+        self.assertEqual([(c["debut"], c["fin"], c["etat"]) for c in d["coupures"]], [(T + 595, T + 895, "coupee")])  # le hoquet n'est pas noté
+        self.assertIsNone(d["tendance"])
+        # Neuf jours réguliers, puis une baisse nette alors que le trafic est le même.
+        db = self.carnet._base()
+        with db:
+            for j in range(1, 10):
+                for k in range(24):
+                    db.execute("INSERT OR REPLACE INTO sante VALUES(?,?,3600,0,36000,-200,10)", (T - j * 86400 + k * 3600 - 12 * 3600, 36000 if j > 1 else 18000))
+        db.close()
+        self.assertLess(self.carnet.sante(T + 1200 )["tendance"], -20)
+
+    def test_compteur_de_messages(self):
+        s = serveur.Station()
+        for n, total in ((1000, 0), (1500, 500), (20, 520), (50, 550)):  # le récepteur a redémarré
+            s.noter([], n, n)
+            self.assertEqual(s.total, total)
+
+    def test_statistiques(self):
+        T = 1_700_000_000 // 3600 * 3600
+        for i in range(0, 300, 5):
+            self.bruts = [self.avion(hex=f"{k:06x}", lat=50.6, lon=3, flight="AFR12") for k in range(1, 4)]
+            self.carnet.observer(T + i)
+        self.carnet.ecrire(T + 300)
+        self.carnet.compter_heures(T + 300)
+        self.assertEqual(self.carnet._lire("SELECT * FROM heures"), [])  # heure en cours
+        self.carnet.compter_heures(T + 3800)
+        self.assertEqual(self.carnet._lire("SELECT * FROM heures"), [(T, 3)])
+        d = self.carnet.statistiques(T + 3800)
+        h = carnet.time.localtime(T)
+        self.assertEqual(d["heures"][h.tm_hour][h.tm_wday >= 5], 3)
+        self.assertEqual((d["jours"], d["mois"][0]["avions"]), (0, 3))
+        self.assertTrue(all(p[3] is None for p in d["modeles"]))
+
     def test_metar(self):
         m = carnet.lire_metar("LFQQ 311730Z VRB03G15KT 0800 -SHRA FG BKN004 M01/M02 Q0998 NOSIG=")
         self.assertEqual((m["vent_de"], m["vent_kt"], m["rafales_kt"], m["visibilite_m"], m["temp"], m["qnh"], m["temps"], m["nuages"]),
                          (None, 3, 15, 800, -1, 998, ["-SHRA", "FG"], [["BKN", 400]]))
         self.assertEqual(carnet.lire_metar("LFQQ 010000Z AUTO /////KT //// Q////")["vent_kt"], None)
+
+
+class TerrainDuMonde(unittest.TestCase):
+    def test_fiche(self):
+        a = aeroports.Aeroports(RACINE / "aeroports.csv.gz")
+        x = a.fiche("KBNA")
+        self.assertEqual((x["iata"], x["pays"], x["fuseau"]), ("BNA", "US", "America/Chicago"))
+        for code in ("ZZZZ", "lfqq", "LFQQ,", "../A"):
+            self.assertIsNone(a.fiche(code))
+
+    def test_meteo(self):
+        a, demandes = aeroports.Aeroports("absent"), []
+        t = carnet.datetime(2027, 1, 1, 0, 20, tzinfo=carnet.timezone.utc).timestamp()
+        def demander(genre, code):
+            demandes.append(genre)
+            return ["LFQQ 312330Z 24010KT 9999 OVC033 05/03 Q0998", "LFQQ 010000Z 24010KT 9999 OVC033 06/03 Q0998"] if genre == "metar" else ["TAF"]
+        a._demander = demander
+        d = a.meteo("LFQQ", t)
+        self.assertEqual((d["actuel"]["temp"], t - d["actuel"]["t"], len(d["heures"]), d["taf"]), (6, 1200, 2, "TAF"))  # la veille compte aussi
+        a.meteo("LFQQ", t + 60)
+        self.assertEqual(demandes, ["metar", "taf"])
+        def panne(*_): raise OSError("coupé")
+        a._demander = panne
+        self.assertTrue(a.meteo("EBBR", t)["panne"])
+        us = carnet.lire_metar("KJFK 021133Z 03008KT 1 1/2SM -SN BKN031 03/M02 A3006 RMK X")
+        self.assertEqual((us["visibilite_m"], us["qnh"]), (2414, 1018))
+
+    def test_autour(self):
+        a = {"lat": 50.56, "lon": 3.1, "altitude_ft": 157}
+        def avion(**k): return {"hex": "1", "indicatif": None, "immat": None, "type": None, "position_recente": True, "au_sol": False, "lat": 50.6, "lon": 3.1, "altitude_ft": 3000, "vario_ft_min": -700, **k}
+        r = aeroports.autour(a, [avion(), avion(vario_ft_min=0), avion(altitude_ft=30000), avion(lat=52), avion(au_sol=True, altitude_ft=None)])
+        self.assertEqual([x["sens"] for x in r], ["descend", "sol"])
+
+
+class MiseAJour(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = Path(d.name)
+        self.avant = {k: getattr(maj, k) for k in ("DEST", "ETAT", "ANCIENNE", "UNITES", "telecharger", "systemctl")}
+        self.addCleanup(lambda: [setattr(maj, k, v) for k, v in self.avant.items()])
+        maj.DEST, maj.ETAT, maj.ANCIENNE, maj.UNITES = self.d / "opt", self.d / "maj/etat.json", self.d / "maj/precedente", self.d / "unites"
+        (maj.DEST / "web").mkdir(parents=True); maj.UNITES.mkdir()
+        (maj.UNITES / "radar-adsb.service").write_text("ancien")
+        (maj.DEST / "serveur.py").write_text("ancien")
+        self.version("1.1", maj.DEST / "web/versions.json")
+        self.ordres = []
+        maj.systemctl = lambda *a: self.ordres.append(a)
+
+    def version(self, v, ou=None):
+        corps = json.dumps([{"version": v, "date": "2027-01-02", "nouveautes": ["x"]}])
+        if ou: ou.write_text(corps)
+        return corps.encode()
+
+    def publier(self, v, suite):
+        script = f"#!/bin/bash\nset -e\necho '== 1/4 Essai'\necho neuf > {maj.DEST}/serveur.py\n{suite}\nexit\n__ARCHIVE__\n".encode()
+        maj.telecharger = lambda url, _: json.dumps({"sha": "a" * 40}).encode() if url == maj.API else self.version(v) if url.endswith("versions.json") else script
+
+    def test_reussie(self):
+        self.publier("1.2", f"sed -i s/1.1/1.2/ {maj.DEST}/web/versions.json")
+        with contextlib.redirect_stdout(io.StringIO()): self.assertTrue(maj.executer())
+        self.assertEqual((maj.lire_etat()["etat"], maj.installee(), self.ordres), ("reussie", "1.2", []))
+
+    def test_echec_et_retour(self):
+        self.publier("1.2", f"rm -r {maj.DEST}/web; echo neuf > {maj.UNITES}/radar-adsb.service; false")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()): self.assertFalse(maj.executer())
+        e = maj.lire_etat()
+        self.assertEqual((e["etat"], maj.installee(), (maj.DEST / "serveur.py").read_text(), (maj.UNITES / "radar-adsb.service").read_text()), ("echec", "1.1", "ancien", "ancien"))
+        self.assertIn("1.1 a été remise en place", e["message"])
+        self.assertIn(("restart", "radar-readsb", "radar-adsb"), self.ordres)
+
+    def test_jamais_en_arriere(self):
+        for v in ("1.1", "1.0", "1.1.0"):
+            self.publier(v, "false")
+            self.assertTrue(maj.executer())
+            self.assertEqual((maj.lire_etat()["etat"], (maj.DEST / "serveur.py").read_text()), ("a_jour", "ancien"))
+
+    def test_guichet(self):
+        code, demande = self.d / "code", self.d / "demande"
+        code.write_text("012345\n")
+        maj.telecharger = lambda *_: self.version("1.10")
+        g = maj.Guichet("1.9", code, demande)
+        self.assertEqual(g.resume()["nouvelle"]["version"], "1.10")
+        self.assertIsNone(maj.Guichet("1.10", code, demande).resume()["nouvelle"])
+        for essai in ("12345", 12345, None, "999999", ""):
+            with self.assertRaises(PermissionError): g.demander(essai)
+        with self.assertRaisesRegex(PermissionError, "quart d'heure"): g.demander("012345")  # bloqué, même avec le bon code
+        self.assertFalse(demande.exists())
+        g._bloque_a -= maj.BLOCAGE_S
+        g.demander("012345")
+        self.assertTrue(demande.exists() and g.resume()["demandee"])
+
+    def test_http(self):
+        (self.d / "code").write_text("012345")
+        g = maj.Guichet("1.1", self.d / "code", self.d / "demande")
+        s = serveur.creer_serveur("127.0.0.1", 0, [serveur.SourceDemo(EXEMPLE)], {}, guichet=g)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        ouvrir = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        def poster(corps, mime="application/json"):
+            try: return ouvrir(urllib.request.Request(f"http://127.0.0.1:{s.server_port}/api/maj", corps, {"Content-Type": mime})).status
+            except urllib.error.HTTPError as e: return e.code
+        self.assertEqual([poster(b'{"code":"1"}'), poster(b"[]"), poster(b'{"code":"012345"}', "text/plain"), (self.d / "demande").exists()], [403, 400, 400, False])
+        self.assertEqual((poster(b'{"code":"012345"}'), (self.d / "demande").exists()), (200, True))
+        s.shutdown(); s.server_close()
 
 
 class Questions(unittest.TestCase):

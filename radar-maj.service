@@ -1,0 +1,13 @@
+[Unit]
+Description=Radar ADS-B, mise à jour demandée depuis la page Station
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# En root, comme « sudo bash installer-radar-adsb.sh » : l'installateur ajoute des paquets et des services.
+ExecStart=/usr/bin/python3 -I /opt/radar-adsb/maj.py executer
+Environment=HOME=/root
+StateDirectory=radar-maj
+TimeoutStartSec=40min
+PrivateTmp=yes

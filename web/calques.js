@@ -14,7 +14,9 @@ const Calques = (() => {
     pluie: { nom: "Pluie en direct", detail: "Radar météo, toutes les 10 minutes", pas: 300 },
     couloirs: { nom: "Couloirs aériens", detail: "Où passent les avions captés par ton antenne", pas: 600,
       choix: [["tous", "Toutes altitudes"], ["0", "Sous 10 000 ft"], ["1", "10 000 à 25 000 ft"], ["2", "Au-dessus de 25 000 ft"]] },
-    espaces: { nom: "Espaces aériens", detail: "Zones de contrôle, touche la carte pour les lire" },
+    espaces: { nom: "Espaces aériens", detail: "Zones de contrôle, touche la carte pour les lire",
+      choix: [["controle", "Contrôlés (CTR et TMA)"], ["ctr", "Aéroports seuls (CTR)"], ["interdit", "Interdits, réglementés, dangereux"], ["tous", "Tous les types"]],
+      choix2: [["tout", "Toutes altitudes"], ["bas", "Sous 5 000 ft"], ["moyen", "De 5 000 ft au FL 195"], ["haut", "Au-dessus du FL 195"]] },
     brouillage: { nom: "Brouillage GPS", detail: "Avions à la position imprécise, sur 24 heures", pas: 300 },
     portee: { nom: "Portée de l’antenne", detail: "Ce que tu captes, et ce que le relief permet", pas: 600,
       choix: [["35000", "Vers 35 000 ft"], ["20000", "Vers 20 000 ft"], ["10000", "Vers 10 000 ft"]] },
@@ -104,18 +106,52 @@ const Calques = (() => {
   /* --- Espaces aériens --- */
   const GENRES = { ctr: "Zone de contrôle d’aéroport (CTR)", tma: "Région de contrôle (TMA)", p: "Zone interdite", r: "Zone réglementée", d: "Zone dangereuse" };
   const pieds = (b) => (b[1] === "FL" ? b[0] === 999 ? "sans limite de hauteur" : "FL " + String(b[0]).padStart(3, "0") : !b[0] ? "sol" : `${nf(b[0])} ft${b[1] === "SOL" ? " au-dessus du sol" : ""}`) + (b[2] ? ` ou ${nf(b[2])} ft au-dessus du sol` : "");
-  async function espaces() {
+  const enFt = (b) => b[1] === "FL" ? b[0] * 100 : b[0];
+  const TYPES = { controle: ["ctr", "tma"], ctr: ["ctr"], interdit: ["p", "r", "d"], tous: ["ctr", "tma", "p", "r", "d"] }, TRANCHES = { tout: [0, 1e6], bas: [0, 5000], moyen: [5000, 19500], haut: [19500, 1e6] };
+  function retenue() {
+    const types = TYPES[choix("espaces")], [bas, haut] = TRANCHES[$("q-espaces-choix2").value];
+    return (z) => types.includes(z.g) && enFt(z.b) < haut && enFt(z.h) > bas;
+  }
+  let chargement;
+  async function chargerEspaces() {
     if (!donnees.espaces) {
-      const d = await lireJSON("/espaces.json");
+      const d = await (chargement ||= lireJSON("/espaces.json").finally(() => { chargement = null; }));
+      if (donnees.espaces) return;
       d.zones = d.zones.map((z) => ({ ...z, points: Monde.decoder(z.p) })).map((z) => ({ ...z, cadre: L.latLngBounds(z.points) }));
       donnees.espaces = d;
     }
-    const d = donnees.espaces;
-    if (!couches.espaces) {
-      const ordre = ["tma", "ctr", "d", "r", "p"];
-      couches.espaces = L.layerGroup(ordre.map((g) => L.polygon(d.zones.filter((z) => z.g === g).map((z) => [z.points]), { pane: "espaces", interactive: false, className: "espace " + g, smoothFactor: 1 })), { attribution: "Espaces aériens " + d.source }).addTo(carte);
+  }
+  /* Les zones où vole l'avion choisi. Une limite comptée depuis le sol n'est citée que si elle est sûre : le relief n'est pas connu ici. */
+  const FRANCE = [41, 51.7, -9, 11];
+  let attente = 0, calculees = ["", ""];
+  function zonesDe(a) {
+    if (!LISTE.espaces || a.au_sol || !a.position_recente || a.altitude_ft === null || a.lat < FRANCE[0] || a.lat > FRANCE[1] || a.lon < FRANCE[2] || a.lon > FRANCE[3]) return "";
+    if (!donnees.espaces) {
+      if (Date.now() > attente) { attente = Date.now() + 30000; chargerEspaces().then(() => { attente = 0; fiche(); }).catch(() => {}); }
+      return "";
     }
-    return { texte: `Espaces aériens du ${new Date(d.date + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}`, cles: [["e-ctr", "aéroport (CTR)"], ["e-tma", "approche (TMA)"], ["e-r", "interdite, réglementée ou dangereuse"]] };
+    const cle = [a.lat, a.lon, a.altitude_ft, a.corrigee].join();
+    if (cle === calculees[0]) return calculees[1];
+    const mer = a.corrigee ?? a.altitude_ft;
+    const dessus = (b) => b[1] === "FL" ? a.altitude_ft >= b[0] * 100 : b[1] === "FT" ? mer >= b[0] : !b[0];
+    const dessous = (h) => h[1] === "FL" ? h[0] === 999 || a.altitude_ft <= h[0] * 100 : mer <= h[0];
+    const l = donnees.espaces.zones.filter((z) => dessus(z.b) && dessous(z.h) && z.cadre.contains([a.lat, a.lon]) && dedans(z.points, a.lat, a.lon));
+    const noms = (f) => [...new Set(l.filter(f).map((z) => `${z.n}${z.c ? `, classe ${z.c}` : ""}${z.t ? " (à certaines heures)" : ""}`))];
+    const sures = noms((z) => z.g === "ctr" || z.g === "tma"), autres = noms((z) => z.g !== "ctr" && z.g !== "tma");
+    const suite = autres.length > 3 ? `${autres.slice(0, 3).join(" ; ")} et ${autres.length - 3} autre${autres.length > 4 ? "s" : ""}` : autres.join(" ; ");
+    calculees = [cle, [sures.length && `Espace contrôlé : ${sures.join(" ; ")}.`, suite && `${autres.length > 1 ? "Zones particulières" : "Zone particulière"} : ${suite}.`].filter(Boolean).join(" ")];
+    return calculees[1];
+  }
+  async function espaces() {
+    await chargerEspaces();
+    const d = donnees.espaces, cle = choix("espaces") + $("q-espaces-choix2").value;
+    if (donnees.filtre !== cle) { couches.espaces?.remove(); couches.espaces = null; donnees.filtre = cle; }
+    if (!couches.espaces) {
+      const garder_ = retenue();
+      const ordre = ["tma", "ctr", "d", "r", "p"];
+      couches.espaces = L.layerGroup(ordre.map((g) => L.polygon(d.zones.filter((z) => z.g === g && garder_(z)).map((z) => [z.points]), { pane: "espaces", interactive: false, className: "espace " + g, smoothFactor: 1 })), { attribution: "Espaces aériens " + d.source }).addTo(carte);
+    }
+    return { texte: `Espaces aériens du ${new Date(d.date + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}`, cles: [["ctr", "e-ctr", "aéroport (CTR)"], ["tma", "e-tma", "approche (TMA)"], ["r", "e-r", "interdite, réglementée ou dangereuse"]].filter(([g]) => TYPES[choix("espaces")].includes(g)).map((x) => x.slice(1)) };
   }
   function dedans(l, la, lo) {
     let oui = false;
@@ -132,8 +168,7 @@ const Calques = (() => {
     const { lat, lng } = e.latlng.wrap(), z = document.createElement("div");
     z.className = "ici";
     if (actif("espaces") && donnees.espaces) {
-      const enFt = (b) => b[1] === "FL" ? b[0] * 100 : b[0];
-      const l = donnees.espaces.zones.filter((x) => x.cadre.contains([lat, lng]) && dedans(x.points, lat, lng)).sort((a, b) => enFt(a.b) - enFt(b.b) || enFt(a.h) - enFt(b.h));
+      const garder_ = retenue(), l = donnees.espaces.zones.filter((x) => garder_(x) && x.cadre.contains([lat, lng]) && dedans(x.points, lat, lng)).sort((a, b) => enFt(a.b) - enFt(b.b) || enFt(a.h) - enFt(b.h));
       if (l.length) ajouter(z, "h3", "Espaces aériens ici");
       for (const x of l) {
         const d = ajouter(z, "div");
@@ -195,18 +230,20 @@ const Calques = (() => {
     if (!avecEspaces) delete LISTE.espaces; // le fichier embarqué est vide
     ["pluie", "couloirs", "espaces", "brouillage", "portee"].forEach((k, i) => { const p = carte.createPane(k); p.style.zIndex = 300 + 10 * i; p.style.pointerEvents = "none"; });
     const gardes = (lire("calques") || "").split(","), u = $("choix-calques-liste");
-    for (const [k, { nom: n, detail, choix: c }] of Object.entries(LISTE)) {
+    for (const [k, { nom: n, detail, choix: c, choix2 }] of Object.entries(LISTE)) {
       const li = ajouter(u, "li"), l = ajouter(li, "label"), b = ajouter(l, "input");
       b.type = "checkbox"; b.id = "q-" + k; b.checked = gardes.includes(k);
       const t = ajouter(l, "span");
       ajouter(t, "b", n); ajouter(t, "small", detail);
-      let s;
-      if (c) {
-        s = ajouter(li, "select"); s.id = `q-${k}-choix`; s.setAttribute("aria-label", `${n} : altitude`); s.hidden = !b.checked;
-        for (const [v, texte] of c) s.add(new Option(texte, v));
-        s.onchange = () => poser(k);
-      }
-      b.onchange = () => { if (s) s.hidden = !b.checked; garder("calques", Object.keys(LISTE).filter(actif).join()); poser(k); };
+      const menus = [[c, `q-${k}-choix`, choix2 ? "type" : "altitude"], [choix2, `q-${k}-choix2`, "altitude"]].filter(([l]) => l).map(([l, id, quoi]) => {
+        const s = ajouter(li, "select"); s.id = id; s.setAttribute("aria-label", `${n} : ${quoi}`); s.hidden = !b.checked;
+        for (const [v, texte] of l) s.add(new Option(texte, v));
+        const avant = choix2 && lire(id);
+        if (avant && l.some(([v]) => v === avant)) s.value = avant;
+        s.onchange = () => { if (choix2) garder(id, s.value); poser(k); };
+        return s;
+      });
+      b.onchange = () => { for (const s of menus) s.hidden = !b.checked; garder("calques", Object.keys(LISTE).filter(actif).join()); poser(k); };
     }
     $("calques").onclick = () => ouvrir($("choix-calques").hidden);
     $("fermer-calques").onclick = () => { ouvrir(false); $("calques").focus(); };
@@ -255,5 +292,5 @@ const Calques = (() => {
     phrases.push("Les immeubles et les arbres proches ne sont pas comptés. Règle la hauteur de l’antenne au-dessus du sol pour un calcul juste.");
     note.textContent = phrases.join(" ");
   }
-  return { demarrer, station, page: () => { ouvrir(false); if (actif("pluie")) poser("pluie"); } };
+  return { demarrer, zonesDe, station, page: () => { ouvrir(false); if (actif("pluie")) poser("pluie"); } };
 })();

@@ -6,6 +6,7 @@ import json
 import math
 import re
 import sqlite3
+import statistics
 import sys
 import threading
 import time
@@ -33,6 +34,8 @@ CHALEUR_MOIS = 3       # mois de couloirs gardés, mois en cours compris
 PORTEE_JOURS = 30
 BROUILLAGE_S = 30
 FAVORIS_MAX = 200
+SANTE_JOURS = 400
+COUPURE_S = 60         # plus court, ce n'est qu'un hoquet du réseau
 VOL = re.compile(r"^[A-Z]{3}\d")
 
 SCHEMA = """
@@ -52,6 +55,9 @@ CREATE INDEX IF NOT EXISTS journal_debut ON journal(debut);
 CREATE TABLE IF NOT EXISTS favoris(genre TEXT, cle TEXT, nom TEXT, depuis INT, PRIMARY KEY(genre, cle));
 CREATE TABLE IF NOT EXISTS chaleur(mois TEXT, etage INT, x INT, y INT, n INT, PRIMARY KEY(mois, etage, x, y)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS portee(jour TEXT, niveau INT, azimut INT, km REAL, PRIMARY KEY(jour, niveau, azimut)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS sante(heure INTEGER PRIMARY KEY, messages INT, actif REAL, coupe REAL, avions REAL, signal REAL, mesures INT);
+CREATE TABLE IF NOT EXISTS coupures(debut INTEGER PRIMARY KEY, fin INT, etat TEXT);
+CREATE TABLE IF NOT EXISTS heures(heure INTEGER PRIMARY KEY, avions INT);
 CREATE TABLE IF NOT EXISTS brouillage(bloc INTEGER PRIMARY KEY, d BLOB);
 """
 CHAMPS = ("hex", "immat", "type", "modele", "compagnie", "indicatif", "militaire", "premiere", "derniere",
@@ -92,11 +98,15 @@ def lire_metar(ligne):
         m["visibilite_m"] = 10000
     elif v := re.search(r"\s(\d{4})(?:NDV)?(?=\s)", corps):
         m["visibilite_m"] = min(10000, int(v[1]))
+    elif v := re.search(r"\s(?:(\d+) )?[MP]?(\d+)(?:/(\d+))?SM\b", corps):  # États-Unis et Canada : en milles
+        m["visibilite_m"] = min(10000, round(1609 * (int(v[1] or 0) + int(v[2]) / max(1, int(v[3] or 1)))))
     if v := re.search(r"\s(M?\d{2})/(M?\d{2})?(?=\s|$)", corps):
         lire = lambda s: int(s.replace("M", "-")) if s else None
         m["temp"], m["rosee"] = lire(v[1]), lire(v[2])
     if v := re.search(r"\bQ(\d{4})\b", corps):
         m["qnh"] = int(v[1])
+    elif v := re.search(r"\bA(\d{4})\b", corps):  # en centièmes de pouce de mercure
+        m["qnh"] = round(int(v[1]) * .338639)
     m["nuages"] = [[a, int(b) * 100] for a, b in re.findall(r"\b(FEW|SCT|BKN|OVC|VV)(\d{3})", corps)]
     m["temps"] = re.findall(r"(?<=\s)([+-]?(?:VC)?(?:TS|SH|FZ|DR|BL|MI|BC|PR)?(?:DZ|RA|SN|SG|PL|GR|GS|BR|FG|HZ|FU|DU|SA|SQ|TS)+)(?=\s)", corps)
     return m
@@ -166,6 +176,7 @@ class Carnet:
             self._a_reprendre = not db.execute("SELECT 1 FROM portee LIMIT 1").fetchone()
         db.close()
         self._chaleur, self._portee, self._cases = {}, {}, {}
+        self._sante, self._sante_a, self._coupure, self._coupures = {}, None, None, {}
         self._maneges, self._brouillage_a, self._brouillage_ecrit_a = calques.Maneges(), 0, 0
         self._records_sales = set()
         self._evenements_sales, self._codes_urgence = set(), {}
@@ -184,6 +195,7 @@ class Carnet:
             threading.Thread(target=self._boucle_meteo, daemon=True).start()
             threading.Thread(target=self._boucle_trajets, daemon=True).start()
         threading.Thread(target=self.relief.boucle, daemon=True).start()
+        threading.Thread(target=self._boucle_heures, daemon=True).start()
 
     def reprendre_jours(self):
         """Une seule fois : retrouve les jours de passage d'avant leur conservation, d'après le carnet et le replay."""
@@ -325,6 +337,7 @@ class Carnet:
         etat, avions = self.sources[0].lire()
         tous = self.fusionner(self.sources)["avions"]
         with self._verrou:
+            self._ausculter(etat["etat"], avions, t)
             if etat["etat"] == "connectee":
                 self._noter(avions, t)
                 if t - self._image_a >= IMAGE_S:
@@ -338,6 +351,61 @@ class Carnet:
             self.brouillage.noter(tous, t)
         if t - self._ecrit_a >= ECRITURE_S:
             self.ecrire(t)
+
+    def _ausculter(self, etat, avions, t):
+        """Santé de l'antenne, heure par heure : messages, avions entendus, force du signal et coupures."""
+        total = getattr(getattr(self.sources[0], "station", None), "total", 0)
+        avant, self._sante_a = self._sante_a, (t, total)
+        if avant is None or not 0 < t - avant[0] <= 60:  # démarrage, machine endormie ou horloge remise à l'heure
+            return
+        pas = t - avant[0]
+        h = self._sante.setdefault(int(t) // 3600 * 3600, [0, 0, 0, 0, 0, 0])
+        h[0] += max(0, total - avant[1])
+        if etat == "connectee":
+            entendus = [a for a in avions if a["vu_s"] <= 20]
+            h[1] += pas
+            h[3] += len(entendus) * pas
+            forces = [s for a in entendus if (s := a["tech"].get("rssi")) is not None and -49 < s < 0]  # -49,5 : pas de mesure
+            h[4] += sum(forces)
+            h[5] += len(forces)
+            self._coupure = None
+        elif etat in ("coupee", "figee", "muette"):
+            h[2] += pas
+            if self._coupure is None:
+                self._coupure = [int(avant[0]), int(t), etat]
+            self._coupure[1] = int(t)
+            if self._coupure[1] - self._coupure[0] >= COUPURE_S:
+                self._coupures[self._coupure[0]] = tuple(self._coupure)
+
+    def _ajouter_sante(self, sante, coupures):
+        for heure, l in sante.items():
+            self._sante[heure] = [a + b for a, b in zip(self._sante.get(heure, [0] * 6), l)]
+        self._coupures = {**coupures, **self._coupures}
+
+    def _boucle_heures(self):
+        while True:
+            try:
+                self.compter_heures(time.time(), .005)
+            except Exception as e:  # nouvel essai au prochain passage
+                print(f"heures : {type(e).__name__} {e}", file=sys.stderr, flush=True)
+            time.sleep(900)
+
+    def compter_heures(self, t, pause=0):
+        """Avions différents de chaque heure terminée, d'après le replay : il remplit aussi la première semaine."""
+        for (h,) in self._lire("SELECT DISTINCT t/3600*3600 FROM images WHERE t<? AND t/3600*3600 NOT IN (SELECT heure FROM heures)",
+                               int(t - 2 * ECRITURE_S) // 3600 * 3600):
+            codes = set()
+            # Une image toutes les 30 secondes suffit : un avion reste en vue plus longtemps.
+            for (quand,) in self._lire("SELECT MIN(t) FROM images WHERE t>=? AND t<? GROUP BY t/30", h, h + 3600):
+                for (d,) in self._lire("SELECT d FROM images WHERE t=?", quand):
+                    codes.update(re.findall(rb'\["([0-9a-f]{6})"', zlib.decompress(d)))
+                time.sleep(pause)
+            db = self._base()
+            try:
+                with db:
+                    db.execute("INSERT OR REPLACE INTO heures VALUES(?,?)", (h, len(codes)))
+            finally:
+                db.close()
 
     def _noter(self, avions, t):
         precedent, self._precedent = self._precedent, {}
@@ -521,12 +589,15 @@ class Carnet:
             self._evenements_sales = set()
             chaleur, self._chaleur = self._chaleur, {}
             portee, self._portee = self._portee, {}
+            sante, self._sante = self._sante, {}
+            coupures, self._coupures = self._coupures, {}
             self._ecrit_a = t
         try:
-            self._enregistrer(t, sales, images, mouvements, complements, requalifies, vus, records, evenements, chaleur, portee, fermer)
+            self._enregistrer(t, sales, images, mouvements, complements, requalifies, vus, records, evenements, chaleur, portee, sante, coupures, fermer)
         except Exception:
             with self._verrou:
                 self._ajouter_calques(chaleur, portee)
+                self._ajouter_sante(sante, coupures)
             self._reprendre(sales, images, mouvements, complements, requalifies, vus, records, evenements)
             raise
 
@@ -549,7 +620,7 @@ class Carnet:
             self._records_sales |= records
             self._evenements_sales |= {c for c in evenements if c in self._evenements}
 
-    def _enregistrer(self, t, sales, images, mouvements, complements, requalifies, vus, records, evenements, chaleur, portee, fermer):
+    def _enregistrer(self, t, sales, images, mouvements, complements, requalifies, vus, records, evenements, chaleur, portee, sante, coupures, fermer):
         db = self._base()
         try:
             with db:
@@ -583,11 +654,17 @@ class Carnet:
                                [(*c, n) for c, n in chaleur.items()])
                 db.executemany("INSERT INTO portee VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET km=MAX(km, excluded.km)",
                                [(*c, km) for c, km in portee.items()])
+                db.executemany("INSERT INTO sante VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET messages=messages+excluded.messages, "
+                               "actif=actif+excluded.actif, coupe=coupe+excluded.coupe, avions=avions+excluded.avions, "
+                               "signal=signal+excluded.signal, mesures=mesures+excluded.mesures", [(h, *l) for h, l in sante.items()])
+                db.executemany("INSERT OR REPLACE INTO coupures VALUES(?,?,?)", coupures.values())
                 if t - self._brouillage_ecrit_a >= 600 or fermer:
                     db.executemany("INSERT OR REPLACE INTO brouillage VALUES(?,?)", self.brouillage.a_ecrire())
                     db.execute("DELETE FROM brouillage WHERE bloc<=?", (int(t) // calques.BLOC_S - calques.BLOCS,))
                     self._brouillage_ecrit_a = t
                 if self._purge != jour_de(t):
+                    for table, cle in (("sante", "heure"), ("coupures", "debut"), ("heures", "heure")):
+                        db.execute(f"DELETE FROM {table} WHERE {cle}<?", (int(t) - SANTE_JOURS * 86400,))
                     db.execute("DELETE FROM portee WHERE jour<?", (jour_de(t - PORTEE_JOURS * 86400),))
                     a, m = map(int, jour_de(t)[:7].split("-"))
                     m = a * 12 + m - CHALEUR_MOIS
@@ -682,6 +759,63 @@ class Carnet:
                 "centre": self.centre, "pas": calques.PAS_AZIMUT, "depuis": self._lire("SELECT MIN(jour) FROM portee")[0][0], "jours": PORTEE_JOURS,
                 "niveaux": [{"ft": n, "reel": reel[n], "theorique": self.relief.theorique(hauteur_m, n)} for n in calques.NIVEAUX]}
 
+    def sante(self, t):
+        """Réception de l'antenne : par jour sur 30 jours, par heure sur 48 heures, et les coupures."""
+        def point(quand, l):
+            messages, actif, coupe, avions, signal, mesures = l
+            return {"t": quand, "debit": round(messages / actif, 1) if actif >= 300 else None, "coupe_s": round(coupe),
+                    "par_avion": round(messages / avions, 3) if avions >= 3600 else None,
+                    "signal": round(signal / mesures, 1) if mesures >= 50 else None, "actif_s": round(actif)}
+        heures = self._lire("SELECT * FROM sante WHERE heure>=? ORDER BY heure", int(t) - 31 * 86400)
+        premier = jour_de(t - 29 * 86400)
+        jours = {}
+        for h, *l in heures:
+            if jour_de(h) >= premier:
+                jours[jour_de(h)] = [a + b for a, b in zip(jours.get(jour_de(h), [0] * 6), l)]
+        jours = [{**point(None, l), "jour": j} for j, l in jours.items()]
+        # Le débit par avion ne dépend pas du trafic : s'il baisse nettement, c'est l'antenne ou son câble.
+        complets = [j["par_avion"] for j in jours if j["jour"] != jour_de(t) and j["par_avion"] and j["actif_s"] >= 12 * 3600]
+        tendance = None
+        if len(complets) >= 8:
+            habitude = statistics.median(complets[:-1])
+            tendance = round(100 * (complets[-1] / habitude - 1))
+        depuis = self._lire("SELECT MIN(heure) FROM sante")[0][0]
+        return {"depuis": depuis, "jours": jours, "heures": [point(h, l) for h, *l in heures if h >= int(t) // 3600 * 3600 - 47 * 3600], "tendance": tendance,
+                "coupures": [{"debut": a, "fin": b, "etat": e} for a, b, e in self._lire(
+                    "SELECT * FROM coupures WHERE fin>=? ORDER BY debut DESC", int(t) - 30 * 86400)]}
+
+    def statistiques(self, t):
+        """Le trafic capté : heures de pointe, jours de la semaine, mois, compagnies et modèles sur 30 jours."""
+        heures = {}
+        for h, n in self._lire("SELECT heure, avions FROM heures WHERE heure>=?", int(t) - 30 * 86400):
+            l = time.localtime(h)
+            heures.setdefault((l.tm_hour, l.tm_wday >= 5), []).append(n)
+        # Le premier jour et aujourd'hui sont incomplets : ils fausseraient les moyennes.
+        complets = [(j, n) for j, n in self._lire("SELECT jour, avions FROM jours ORDER BY jour")[1:] if j < jour_de(t)]
+        semaine = {}
+        for j, n in complets[-84:]:
+            semaine.setdefault(time.strptime(j, "%Y-%m-%d").tm_wday, []).append(n)
+        mois = []
+        for m, n, total in self._lire("SELECT substr(jour,1,7), COUNT(*), SUM(avions) FROM jours GROUP BY 1 ORDER BY 1 DESC LIMIT 12"):
+            differents = self._lire("SELECT COUNT(DISTINCT hex) FROM vus WHERE jour BETWEEN ? AND ?", m + "-01", m + "-31")[0][0]
+            mois.append({"mois": m, "jours": n, "avions": differents, "par_jour": round(total / n)})
+        bornes = [jour_de(t - k * 86400) for k in (29, 30, 59)]
+        def parts(champ):
+            """[nom, avions, part en %, écart en points avec les 30 jours d'avant ou None]"""
+            def compter(debut, fin):
+                l = self._lire(f"SELECT a.{champ}, COUNT(DISTINCT a.hex) n FROM vus v JOIN avions a USING(hex) "
+                               f"WHERE v.jour BETWEEN ? AND ? AND a.{champ} IS NOT NULL GROUP BY 1 ORDER BY n DESC, 1", debut, fin)
+                return l, sum(n for _, n in l)
+            (ici, total), (avant, total_avant) = compter(bornes[0], jour_de(t)), compter(bornes[2], bornes[1])
+            avant = dict(avant) if anciens >= 15 else None
+            return [[nom, n, round(100 * n / total, 1),
+                     None if avant is None else round(100 * n / total - 100 * avant.get(nom, 0) / total_avant, 1)] for nom, n in ici[:10]]
+        anciens = self._lire("SELECT COUNT(*) FROM jours WHERE jour BETWEEN ? AND ?", bornes[2], bornes[1])[0][0]
+        moyenne = lambda l: round(sum(l) / len(l), 1) if l else None
+        return {"heures": [[moyenne(heures.get((h, False))), moyenne(heures.get((h, True)))] for h in range(24)],
+                "semaine": [moyenne(semaine.get(j)) for j in range(7)], "jours": len(complets), "mois": mois[::-1],
+                "compagnies": parts("compagnie"), "modeles": parts("type")}
+
     def journal(self):
         return {"conserve_jours": JOURNAL_JOURS, "evenements": [dict(zip(EVENEMENT, x)) for x in self._lire(
             f"SELECT {','.join(EVENEMENT)} FROM journal ORDER BY debut DESC LIMIT 1000")]}
@@ -720,7 +854,7 @@ class Carnet:
             # Le trajet n'est pas écrit dans la base : il est vérifié à chaque lecture.
             m["trajet"], etapes = self.fiches.trajet_aeroport(m["indicatif"], "depart" if m["sens"] == "depart" else "arrivee", a.oaci)
             if etapes:
-                m["ici"], m["code"], m["ville"] = etapes[0]["code"], etapes[1]["code"], etapes[1]["ville"]
+                m["ici"], m["code"], m["ville"], m["escale"] = etapes[0]["code"], etapes[1]["code"], etapes[1]["ville"], etapes[1]["icao"]
         return {"aeroport": {"nom": a.nom, "oaci": a.oaci,
                              "pistes": [{"nom": p["nom"], "cap": round(p["cap"]), "seuil": p["seuil"], "km": round(p["km"], 2)} for p in a.pistes]},
                 "meteo": meteo, "mouvements": mouvements, **tour}

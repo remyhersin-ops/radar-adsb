@@ -79,7 +79,7 @@ const Monde = (() => {
       if (z < NOMS[genre] || !vue.contains([la, lo])) continue;
       // De près, le nom passe sous les pistes.
       const bas = z >= 10 && p.length ? Math.min(...p.flatMap((r) => [r[2], r[4]])) / 1e5 : 0;
-      voulus.push({ n: z >= 10 && nom ? [code, nom].filter(Boolean).join(" · ") : code || nom, la: la + Math.min(0, bas), lo, rang: NOMS[genre], classe: bas ? "lieu aeroport sous" : "lieu aeroport" });
+      voulus.push({ n: z >= 10 && nom ? [code, nom].filter(Boolean).join(" · ") : code || nom, la: la + Math.min(0, bas), lo, code, rang: NOMS[genre], classe: bas ? "lieu aeroport sous" : "lieu aeroport" });
     }
     voulus.sort((a, b) => a.rang - b.rang);
     const pris = [], gardes = new Set();
@@ -90,7 +90,7 @@ const Monde = (() => {
       pris.push([x, y, l]);
       const cle = [v.classe, v.n, v.la, v.lo].join("|");
       gardes.add(cle);
-      if (!poses.has(cle)) poses.set(cle, texteCarte([v.la, v.lo], v.classe, v.n, centre ? [0, 0] : [2, 6]).addTo(carte));
+      if (!poses.has(cle)) poses.set(cle, texteCarte([v.la, v.lo], v.classe, v.n, centre ? [0, 0] : [2, 6], v.code && (() => Terrain.ouvrir(v.code))).addTo(carte));
     }
     for (const [cle, m] of poses) if (!gardes.has(cle)) { m.remove(); poses.delete(cle); }
     dessinerPistes(z, z >= PISTES ? proches : []);

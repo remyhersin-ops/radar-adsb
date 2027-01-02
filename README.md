@@ -13,6 +13,9 @@ curl -fsSLO https://raw.githubusercontent.com/remyhersin-ops/radar-adsb/main/ins
 sudo bash installer-radar-adsb.sh
 ```
 
+À partir de la version 1.1, les mises à jour suivantes se font depuis la page **Station**, avec un code à 6 chiffres affiché à la fin de l'installation (`sudo radar-maj code` pour le revoir).
+La page ne fait que déposer une demande. Une tâche root distincte (`radar-maj.service`) installe alors la dernière version de la branche `main` de ce dépôt, jamais une autre ni une plus ancienne, et remet la précédente en place si l'installation échoue. Cinq codes faux bloquent les essais pendant un quart d'heure. La recherche d'une nouvelle version ne se fait que lorsque la page Station est ouverte.
+
 Au premier lancement, trois questions : l'adresse de `aircraft.json` sur le récepteur, le centre de la carte et le port de la page web.
 Les réponses restent sur la machine, dans `/etc/radar-adsb/config.json`, et sont conservées lors des mises à jour.
 La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pas sur Internet.
@@ -26,13 +29,16 @@ La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pa
 - **Calques** (bouton sous les autres, à droite de la carte) :
   - *Pluie* : la dernière image de RainViewer, chargée par le navigateur. Usage personnel, zoom 7 au plus (agrandi ensuite).
   - *Couloirs* : les avions de l'antenne, comptés par cases de 2 km et trois étages d'altitude, sur 3 mois. Au premier démarrage, ils partent du replay.
-  - *Espaces aériens* : CTR, TMA et zones interdites, réglementées ou dangereuses de métropole, d'après les données du Service de l'Information Aéronautique (Licence Ouverte). Fichier embarqué, simplifié à une centaine de mètres près et daté dans la légende ; il se refait avec `outils/fabriquer_espaces.py`. Non destiné à la navigation.
+  - *Espaces aériens* : CTR, TMA et zones interdites, réglementées ou dangereuses de métropole, d'après les données du Service de l'Information Aéronautique (Licence Ouverte). Fichier embarqué, simplifié à une centaine de mètres près et daté dans la légende ; il se refait avec `outils/fabriquer_espaces.py`. Deux menus choisissent le type et la tranche d'altitude. La fiche de l'avion cite les zones où il vole ; une limite comptée depuis le sol n'y est retenue que si elle est certaine. Non destiné à la navigation.
   - *Brouillage GPS* : comme [gpsjam.org](https://gpsjam.org/faq/), la part des avions dont la précision annoncée (NACp) est sous 7, par hexagone et sur 24 heures, à partir de 2 %. Un avion est retiré par tranche de 3 heures pour éviter les fausses zones.
   - *Portée* : le plus loin capté sur 30 jours, et le possible selon le relief (rayon radio de 4/3 de la Terre), vers 10 000, 20 000 et 35 000 ft. Le calcul se fait sur la machine : seules des dalles d'altitude de 100 km de côté sont téléchargées, une fois. La hauteur de l'antenne se règle dans la page Station (10 m par défaut).
 - **Favoris** : avions et compagnies choisis depuis une fiche. La liste est commune à tous les appareils.
 - **Journal** : militaires, rares, favoris et vols inhabituels captés par l'antenne, codes d'urgence de toutes les sources. Inhabituel : deux tours dans le même sens en 20 minutes, ou cinq lignes parallèles, au-dessus de 1 500 ft et hors planeurs. Sans notification.
 - **Instruments** : vitesse, altitude, cap, modes du pilote automatique et valeurs choisies à bord, avec leur tendance à 10 secondes. « Cockpit plein écran » y ajoute un écran de navigation : trace, vent et avions proches. La présentation suit l'avion (Airbus, Boeing ou cadrans ronds) ou se choisit. Ce que l'avion n'émet pas reste vide.
 - **Approche** : près de l'aéroport suivi, l'écart avec l'axe de piste et le plan de descente à 3° est calculé d'après la position et l'altitude. C'est une estimation, pas l'ILS de l'avion.
+- **Page d'un aéroport** : en touchant son nom sur la carte ou dans un trajet. Heure locale, météo (METAR et TAF) et avions au sol, en montée ou en descente à moins de 40 km, d'après les sources reçues. Les horaires publiés s'ouvrent sur Flightradar24.
+- **Santé de l'antenne** (page Station) : messages par seconde, force moyenne du signal et coupures d'au moins une minute. L'alerte de baisse compare les messages reçus par avion entendu, hier et les jours d'avant : elle ne dépend pas du trafic.
+- **Trafic** (dans le Carnet) : avions par heure, jour de la semaine et mois, part des compagnies et des modèles sur 30 jours.
 - **Carnet** : les jours de passage de chaque avion, conservés sans limite, et un bilan par mois.
 - **Aéroport** : une approche suivie d'une remontée dans les 4 minutes est une remise de gaz, ou un toucher si l'avion a été vu au sol. La part de chaque piste et ses changements portent sur 30 jours.
 
@@ -59,9 +65,10 @@ La page Station affiche la dernière sauvegarde réussie et permet d'en téléch
 
 - `python3 -m unittest discover -s tests` lance les tests.
 - `python3 outils/fabriquer_fond.py DOSSIER` refait la carte du monde et la liste des pistes depuis Natural Earth et OurAirports.
+- `python3 outils/fabriquer_aeroports.py DOSSIER` refait la liste des aéroports et de leurs fuseaux horaires (module `timezonefinder` nécessaire).
 - À chaque évolution, ajoute une entrée en tête de `web/versions.json` (numéro, date, nouveautés) : la page Station et l'installateur l'affichent. 1.1, 1.2… pour une nouveauté, 1.0.1 pour une correction seule.
 - `bash paquet.sh installer-radar-adsb.sh` refabrique l'installateur à partir des sources.
 
 ## Données
 
-Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : [adsbdb](https://www.adsbdb.com), puis [hexdb](https://hexdb.io) (usage personnel), puis adsb.im, interrogés à la demande et gardés en mémoire seulement. Météo : MET Norway. Silhouettes et cocardes : dessins originaux de ce dépôt, calculés depuis les dimensions des appareils. Fond de carte : Natural Earth. Aéroports et pistes : [OurAirports](https://ourairports.com/data/) (domaine public). Pluie : [RainViewer](https://www.rainviewer.com). Relief : [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen). Carte : Leaflet.
+Décodeur : readsb. Types d'avions et compagnies : tar1090-db. Avions rares : [plane-alert-db](https://github.com/sdr-enthusiasts/plane-alert-db) (licence ODbL 1.0). Photos : Planespotters.net. Trajets : [adsbdb](https://www.adsbdb.com), puis [hexdb](https://hexdb.io) (usage personnel), puis adsb.im, interrogés à la demande et gardés en mémoire seulement. Météo : MET Norway. Aéroports : OurAirports, fuseaux horaires d'après les contours d'OpenStreetMap (ODbL). Silhouettes et cocardes : dessins originaux de ce dépôt, calculés depuis les dimensions des appareils. Fond de carte : Natural Earth. Aéroports et pistes : [OurAirports](https://ourairports.com/data/) (domaine public). Pluie : [RainViewer](https://www.rainviewer.com). Relief : [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen). Carte : Leaflet.

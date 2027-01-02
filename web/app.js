@@ -215,10 +215,11 @@ function dessinerCercles() {
     texteCarte([centre[0] + km / 111.195, centre[1]], "graduation", nf(km, " km", 1), [-6, -2]).addTo(anneaux);
   }
 }
-function texteCarte(ou, classe, texte, ancre = [2, 6]) {
+function texteCarte(ou, classe, texte, ancre = [2, 6], ouvrir_) {
   const s = document.createElement("span");
   s.textContent = texte;
-  return L.marker(ou, { interactive: false, keyboard: false, pane: "lieux", icon: L.divIcon({ className: classe, html: s, iconSize: [0, 0], iconAnchor: ancre }) });
+  const m = L.marker(ou, { interactive: !!ouvrir_, keyboard: false, pane: "lieux", icon: L.divIcon({ className: classe + (ouvrir_ ? " ouvrable" : ""), html: s, iconSize: [0, 0], iconAnchor: ancre }) });
+  return ouvrir_ ? m.on("click", ouvrir_) : m;
 }
 
 /* Panneaux */
@@ -340,15 +341,21 @@ function fiche() {
   if (urgence(a)) $("f-alerte").textContent = `Squawk ${a.squawk} : ${URGENCES[a.squawk]}`;
   const tr = $("f-trajet");
   tr.hidden = !plus.trajet;
-  if (plus.trajet) {
+  // Redessiné seulement s'il change : un bouton remplacé chaque seconde perdrait le toucher.
+  const clefT = plus.trajet ? plus.trajet.map((p) => p.icao || p.code).join() : "";
+  if (plus.trajet && tr.dataset.clef !== clefT) {
+    tr.dataset.clef = clefT;
     tr.replaceChildren();
-    const bout = (p) => { const d = ajouter(tr, "div"); ajouter(d, "strong", p.code || "?"); ajouter(d, "span", p.ville || ""); };
+    const bout = (p) => Terrain.lien(tr, p.icao, (d) => { ajouter(d, "strong", p.code || "?"); ajouter(d, "span", p.ville || ""); });
     bout(plus.trajet[0]); ajouter(tr, "i"); bout(plus.trajet.at(-1));
   }
   $("f-ecran").innerHTML = Instruments.dessiner({ ...a, affichee: lue(a) });
   const ap = Approche.calculer(a);
   $("f-approche").hidden = !ap;
   if (ap) $("f-approche").textContent = Approche.phrase(ap);
+  const zones = Calques.zonesDe(a);
+  $("f-zones").hidden = !zones;
+  if (zones && $("f-zones").textContent !== zones) $("f-zones").textContent = zones;
   mesures($("f-mesures"), [
     [enNiveau(a) ? "Niveau de vol" : (a.corrigee ?? null) === null ? "Altitude" : "Altitude corrigée", altitude(a)], ["Vitesse sol", nf(a.vitesse_kt === null ? null : a.vitesse_kt * 1.852, " km/h")], ["Distance", nf(a.km, " km", 1)],
     ["Vertical (ft/min)", nf(a.vario_ft_min)], ["Cap", nf(a.cap, "°")], ["Squawk", a.squawk || "–"],
@@ -561,7 +568,7 @@ function ouvrir(p) {
   else if (p === "carnet") PageCarnet.ouvrir();
   else if (p === "aeroport") pageAeroport();
   else if (p === "journal") pageJournal();
-  else if (p === "station") { station().catch(() => {}); Calques.station(); records(); versions().catch(() => {}); }
+  else if (p === "station") { station().catch(() => {}); Calques.station(); records(); versions().catch(() => {}); Sante.ouvrir(); Maj.ouvrir(); }
   else { afficher(); actualiser(true); }
 }
 const POINTS = ["Nord", "Nord-est", "Est", "Sud-est", "Sud", "Sud-ouest", "Ouest", "Nord-ouest"];
@@ -749,6 +756,7 @@ async function demarrer() {
   Monde.demarrer();
   cadrer(portee);
   Approche.regler(c.aeroport);
+  Terrain.regler(c.aeroport);
   Cockpit.demarrer();
   Repere.demarrer(c.adresse_sure);
   Recherche.demarrer();
