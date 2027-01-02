@@ -103,7 +103,7 @@ const Calques = (() => {
 
   /* --- Espaces aériens --- */
   const GENRES = { ctr: "Zone de contrôle d’aéroport (CTR)", tma: "Région de contrôle (TMA)", p: "Zone interdite", r: "Zone réglementée", d: "Zone dangereuse" };
-  const pieds = (b) => b[1] === "FL" ? "FL " + String(b[0]).padStart(3, "0") : !b[0] ? "sol" : `${nf(b[0])} ft${b[1] === "SOL" ? " au-dessus du sol" : ""}`;
+  const pieds = (b) => (b[1] === "FL" ? b[0] === 999 ? "sans limite de hauteur" : "FL " + String(b[0]).padStart(3, "0") : !b[0] ? "sol" : `${nf(b[0])} ft${b[1] === "SOL" ? " au-dessus du sol" : ""}`) + (b[2] ? ` ou ${nf(b[2])} ft au-dessus du sol` : "");
   async function espaces() {
     if (!donnees.espaces) {
       const d = await lireJSON("/espaces.json");
@@ -139,7 +139,8 @@ const Calques = (() => {
         const d = ajouter(z, "div");
         ajouter(d, "b", x.n);
         ajouter(d, "span", `${GENRES[x.g]}${x.c ? `, classe ${x.c}` : ""}`);
-        ajouter(d, "span", `${x.b[0] ? "De " + pieds(x.b) : "Du sol"} à ${pieds(x.h)}`);
+        ajouter(d, "span", `${x.b[0] ? "De " + pieds(x.b) : "Du sol"}${x.h[0] === 999 ? ", " : " à "}${pieds(x.h)}`);
+        if (x.t) ajouter(d, "span", "Active à certaines heures seulement");
       }
     }
     if (actif("brouillage") && donnees.brouillage) {
@@ -150,7 +151,7 @@ const Calques = (() => {
         ajouter(z, "span", `${nf(pres[1][3])} passages sur ${nf(pres[1][4])} en 24 heures. Un brouillage est probable, pas certain.`);
       }
     }
-    if (z.childElementCount) L.popup({ maxWidth: 280, maxHeight: 220, autoPanPadding: [20, 20] }).setLatLng(e.latlng).setContent(z).openOn(carte);
+    if (z.childElementCount) L.popup({ maxWidth: Math.min(280, carte.getSize().x - 120), maxHeight: 220, autoPanPaddingTopLeft: [10, 20], autoPanPaddingBottomRight: [64, 20] }).setLatLng(e.latlng).setContent(z).openOn(carte);
   }
 
   /* --- Mise en route --- */

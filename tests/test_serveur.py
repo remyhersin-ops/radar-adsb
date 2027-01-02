@@ -905,5 +905,34 @@ class Reseau(unittest.TestCase):
         s.shutdown(); s.server_close()
 
 
+class Espaces(unittest.TestCase):
+    def test_fabriquer(self):
+        sys.path.insert(0, str(RACINE / "outils"))
+        import fabriquer_espaces
+        xml = """<SiaExport><Situation effDate="2026-12-24"><EspaceS>
+<Espace pk="1" lk="[LF][CTR X]"><TypeEspace>CTR</TypeEspace><Nom>X</Nom></Espace>
+<Espace pk="2" lk="[LF][P 9 L]"><TypeEspace>P</TypeEspace><Nom>9 L</Nom></Espace>
+<Espace pk="3" lk="[NT][CTR Y]"><TypeEspace>CTR</TypeEspace><Nom>Y</Nom></Espace></EspaceS><PartieS>""" + "".join(
+            f'<Partie pk="{i}"><Espace pk="{i}"/><NomPartie>.</NomPartie><Geometrie>50,3 50,3.5 50,4 51,4 50,3</Geometrie></Partie>' for i in (1, 2, 3)
+        ) + "</PartieS><VolumeS>" + "".join(
+            f'<Volume><Partie pk="{i}"/><PlafondRefUnite>ft AMSL</PlafondRefUnite><Plafond>1500</Plafond><Plafond2>1000</Plafond2><PlancherRefUnite>SFC</PlancherRefUnite><Plancher>0</Plancher><Classe>D</Classe><HorCode>HX</HorCode></Volume>' for i in (1, 2, 3)
+        ) + "</VolumeS></Situation></SiaExport>"
+        d, ecartees = fabriquer_espaces.lire(io.StringIO(xml))
+        self.assertEqual((d["date"], ecartees, len(d["zones"])), ("2026-12-24", [], 1))  # ni drones, ni outre-mer
+        z = d["zones"][0]
+        self.assertEqual((z["n"], z["g"], z["c"], z["b"], z["h"], z["t"]), ("CTR X", "ctr", "D", [0, "SOL"], [1500, "FT", 1000], 1))
+        self.assertEqual(len(z["p"]), 6)  # le point aligné est retiré
+
+    def test_fichier_embarque(self):
+        d = json.loads((RACINE / "web/espaces.json").read_text(encoding="utf-8"))
+        self.assertTrue(serveur.ESPACES)
+        for z in d["zones"]:
+            la = lo = aire = 0
+            l = [((la := la + a), (lo := lo + b)) for a, b in zip(z["p"][::2], z["p"][1::2])]
+            self.assertTrue(all(41000 < a < 51600 and -9000 < b < 11000 for a, b in l), z["n"])
+            aire = sum(a[1] * b[0] - b[1] * a[0] for a, b in zip(l, l[1:] + l[:1]))
+            self.assertGreater(aire, 0, z["n"])  # même sens partout
+
+
 if __name__ == "__main__":
     unittest.main()
