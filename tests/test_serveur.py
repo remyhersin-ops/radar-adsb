@@ -973,11 +973,11 @@ class HomeAssistant(unittest.TestCase):
     def test_tableau(self):
         self.assertEqual(self.h.tableau(("LIL", "LFQQ"), self.T)["etat"], "absent")
         self.assertTrue(self.regler())
-        avions = [{"indicatif": None, "immat": "ECNQN", "hex": "aaaaaa"}, {"indicatif": None, "immat": "EC-NOL", "hex": "bbbbbb"}]
+        avions = [{"indicatif": None, "immat": "ECNQN", "hex": "aaaaaa", "source": "1090 UK"}, {"indicatif": None, "immat": "EC-NOL", "hex": "bbbbbb", "source": "locale"}]
         r = self.h.tableau(("LIL", "LFQQ"), self.T, avions)
-        self.assertEqual([(v["numero"], v["situation"], v["hex"]) for v in r["arrivee"]["vols"]],  # le vol posé depuis plus d'une heure a disparu
-                         [("AT726", "pose", None), ("AH1074", "prevu", None), ("V72733", "en_vol", "aaaaaa"), ("YY2", "annule", None)])
-        self.assertEqual((r["arrivee"]["vols"][1]["ville"], r["arrivee"]["vols"][1]["retard_origine"]), ("Alger", 30))
+        self.assertEqual([(v["numero"], v["situation"], v["hex"]) for v in r["arrivee"]["vols"]],  
+                         [("XX1", "pose", None), ("AT726", "pose", None), ("AH1074", "prevu", None), ("V72733", "en_vol", "aaaaaa"), ("YY2", "annule", None)])
+        self.assertEqual((r["arrivee"]["vols"][2]["ville"], r["arrivee"]["vols"][2]["retard_origine"]), ("Alger", 30))
         self.assertIsNone(r["depart"]["vols"][0]["hex"])  # même avion, mais pas encore parti pour ce vol
         self.assertFalse(r["arrivee"]["ancien"])
         self.assertTrue(self.h.tableau(("LIL",), self.T + 7200)["arrivee"]["ancien"])
@@ -991,6 +991,41 @@ class HomeAssistant(unittest.TestCase):
         self.assertIsNone(self.h.passage("arrivee", "RAM726", None, self.T + 20000))
         self.assertIsNone(self.h.passage("arrivee", None, None, self.T))
 
+    def test_captes(self):
+        T, entendus = self.T, [("aaaaaa", "RAM726", None, self.T - 1600), ("aaaaaa", "RAM727", "CN-ROA", self.T - 100),   # le même avion repart sous un autre indicatif
+                               ("bbbbbb", None, "EC-NQN", self.T - 60), ("cccccc", None, "7T-VKN", self.T - 60), ("dddddd", None, None, self.T)]
+        self.h.entendus = lambda depuis: [x for x in entendus if x[3] >= depuis]
+        self.regler()
+        self.h.noter_captes(T)
+        vols = lambda avions=(): {v["numero"]: (v["hex"], v["direct"], v["capte"], v["decolle"]) for v in self.h.tableau(("LIL",), T, avions)["arrivee"]["vols"]}
+        r = vols()
+        self.assertEqual(r["AT726"], ("aaaaaa", False, T - 1600, T - 12000))
+        self.assertEqual(r["V72733"], ("bbbbbb", False, T - 60, T - 5000))
+        self.assertEqual(r["AH1074"], (None, False, None, None))   # cet avion n'a pas encore décollé pour ce vol
+        entendus.clear()
+        self.h.noter_captes(T)                                     # déjà parti : la marque reste
+        self.assertEqual(vols()["AT726"], r["AT726"])
+        avion = {"indicatif": "VOE66JP", "immat": None, "hex": "bbbbbb", "source": "locale"}
+        self.assertEqual(vols([avion])["V72733"][:3], ("bbbbbb", True, T))
+        self.assertEqual(vols([{**avion, "source": "1090 UK"}])["V72733"][:3], ("bbbbbb", True, T - 60))
+
+    def test_hors_tableau(self):
+        T = self.T
+        mvt = lambda sens, code, indicatif, immat, t: {"t": t, "sens": sens, "hex": code, "indicatif": indicatif, "immat": immat, "type": "A320", "compagnie": "Essai", "piste": "26", "trajet": "inconnu"}
+        self.etats["sensor.flightradar24_airport_arrivals"]["attributes"]["flights"].append(
+            {**self.vol("arrivee", "U29", None, "", "Lyon", time_scheduled_arrival=T - 600), "airline_icao": "EZY"})
+        captes = [mvt("arrivee", "aaaaaa", "RAM99X", "CN-ROA", T - 1490),  # autre indicatif, même avion : déjà au tableau
+                  mvt("arrivee", "eeeeee", "EJU12AB", "OE-INW", T - 500),  # vol annoncé sans avion, même compagnie
+                  mvt("arrivee", "ffffff", None, "F-GABC", T - 7000), mvt("depart", "bbbbbb", "VOE5BN", None, T + 2600)]
+        self.h.mouvements = lambda depuis: [dict(m) for m in captes if m["t"] >= depuis]
+        self.regler()
+        lire = lambda sens, t=T: [(v["numero"] or v["immat"], v["situation"], v.get("hors", False), v["capte"]) for v in self.h.tableau(("LIL", "LFQQ"), t)[sens]["vols"]]
+        self.assertEqual(lire("arrivee")[:4], [("XX1", "pose", False, None), ("F-GABC", "pose", True, T - 7000), ("AT726", "pose", False, T - 1490), ("U29", "pose", False, T - 500)])
+        self.assertEqual(lire("depart"), [("V72783", "parti", False, T + 2600)])
+        self.etats["sensor.flightradar24_airport_departures"]["attributes"]["flights"].clear()
+        self.h.relever(T + 2700)   # retiré par Home Assistant une fois parti : il reste, et n'est pas « hors tableau »
+        self.assertEqual(lire("depart", T + 2700), [("V72783", "parti", False, T + 2600)])
+
     def test_refus_et_panne(self):
         self.assertFalse(self.regler("mauvais"))
         self.assertTrue(self.h._refuse)  # on n'insiste pas : Home Assistant peut bannir une adresse
@@ -1001,7 +1036,7 @@ class HomeAssistant(unittest.TestCase):
         self.h._client.adresse = "http://127.0.0.1:1"
         self.assertFalse(self.h.relever(self.T))
         r = self.h.tableau(("LIL",), self.T)   # le dernier relevé reste, et la panne est dite
-        self.assertEqual((r["etat"], len(r["arrivee"]["vols"])), ("panne", 4))
+        self.assertEqual((r["etat"], len(r["arrivee"]["vols"])), ("panne", 5))
         self.acces.unlink()
         self.assertTrue(self.h._recharger())
         self.assertEqual(self.h.tableau(("LIL",), self.T), {"etat": "absent", "erreur": None})

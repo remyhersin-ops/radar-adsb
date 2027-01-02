@@ -13,7 +13,7 @@ const Tableau = (() => {
     if (v.situation === "annule") return ["Annulé", "panne"];
     if (v.situation === "deroute") return ["Dérouté", "panne"];
     if (v.situation === "pose") return ["Atterri", "fini"];
-    if (v.situation === "parti") return ["Parti", "fini"];
+    if (v.situation === "parti") return ["Décollé", "fini"];
     if (retard >= RETARD_S) return [`${v.situation === "en_vol" ? "En vol, retard" : "Retard"} ${duree(retard)}`, "retard"];
     if (v.situation === "en_vol") return ["En vol", "envol"];
     return v.retard_origine ? ["Départ retardé", "retard"] : ["Prévu", "prevu"];
@@ -21,18 +21,21 @@ const Tableau = (() => {
 
   function ligne(v, tz) {
     const li = document.createElement("li"), b = ajouter(li, v.hex ? "button" : "div", undefined, "ligne");
+    if (v.hors) b.classList.add("hors");
     const t = v.reel || v.estime || v.prevu, h = ajouter(b, "time", heure(t, tz));
     if (v.prevu && Math.abs(t - v.prevu) >= 300) { const s = ajouter(h, "s", heure(v.prevu, tz)); s.title = "Heure prévue"; }
     const c = ajouter(b, "span");
-    ajouter(c, "small", v.ville || v.code || "Ville inconnue", "ville");
-    ajouter(c, "small", [v.numero || v.indicatif, v.compagnie].filter(Boolean).join(" · "));
+    ajouter(c, "small", v.ville || v.code || (v.sens === "depart" ? "Destination inconnue" : "Provenance inconnue"), "ville");
+    ajouter(c, "small", [v.numero || v.indicatif || (v.hors ? "Sans indicatif" : ""), v.compagnie].filter(Boolean).join(" · "));
     ajouter(c, "small", [v.type, v.immat].filter(Boolean).join(" · "));
     if (v.retard_origine) ajouter(c, "small", `${duree(v.retard_origine * 60)} de retard au départ`);
+    if (v.decolle && v.sens === "arrivee") ajouter(c, "small", `Décollé à ${heure(v.decolle, tz)}`);
+    if (v.capte) ajouter(c, "small", v.direct && Date.now() / 1000 - v.capte < 90 ? "✓ Capté en ce moment" : `✓ Capté à ${heure(v.capte, tz)}`, "capte");
     const [texte, classe] = etat(v);
     ajouter(b, "em", texte, classe);
     if (v.hex) {
       b.type = "button";
-      ajouter(c, "small", "Voir l’avion en direct", "direct");
+      if (v.direct || !v.capte) ajouter(c, "small", v.direct ? "Voir l’avion en direct" : "Voir l’avion", "direct");
       b.onclick = () => detail_(v.hex);
     }
     return li;
@@ -51,20 +54,22 @@ const Tableau = (() => {
       b.type = "button"; b.dataset.sens = cle; b.setAttribute("aria-pressed", cle === choix.sens);
       b.onclick = () => { choix.sens = cle; choix.tout = false; dessiner(z, d); z.querySelector(`[data-sens="${cle}"]`).focus(); };
     }
-    const u = ajouter(z, "ul"), vols = choix.tout ? s.vols : s.vols.slice(0, COURT);
+    // Les vols déjà passés sont en tête : la liste courte montre toujours les prochains.
+    const court = COURT + s.vols.filter((v) => v.reel).length, u = ajouter(z, "ul"), vols = choix.tout ? s.vols : s.vols.slice(0, court);
     let avant = jour(Date.now() / 1000, tz);
     for (const v of vols) {
-      const j = jour(v.prevu || v.estime || v.reel, tz);
+      const j = jour(v.reel || v.prevu || v.estime, tz);
       if (j !== avant) ajouter(u, "li", j, "jour");
       avant = j;
       u.append(ligne(v, tz));
     }
     if (!s.vols.length) vide(u, "Aucun vol annoncé pour l’instant.");
-    if (s.vols.length > COURT) {
+    if (s.vols.length > court) {
       const b = ajouter(z, "button", choix.tout ? "Réduire" : `Voir les ${s.vols.length} vols`, "suite");
       b.type = "button";
       b.onclick = () => { choix.tout = !choix.tout; dessiner(z, d); z.querySelector(".suite").focus(); };
     }
+    if (s.vols.some((v) => v.hors)) ajouter(z, "p", "En violet : capté par ton antenne, mais absent du tableau.", "note hors");
     const note = [d.etat === "panne" ? `${d.erreur}.` : "", s.a ? `${s.ancien || d.etat === "panne" ? "Dernier relevé, peut-être dépassé" : "Relevé"} : ${jourDe(s.a) === jourDe(Date.now() / 1000) ? "" : jourDe(s.a) + " "}${heureDe(s.a)}.` : "", "Données Flightradar24, lues dans ton Home Assistant."];
     ajouter(z, "p", note.filter(Boolean).join(" "), s.ancien || d.etat === "panne" ? "note alerte" : "note");
   }
