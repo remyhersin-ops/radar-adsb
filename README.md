@@ -21,6 +21,7 @@ La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pa
 
 - **Carte** : l'avion choisi laisse la trace de sa dernière heure, avec son profil vertical. Sous 5 000 ft et à moins de 150 km, l'altitude est corrigée avec la pression de l'aéroport ; au-dessus, elle est donnée en niveau de vol.
 - **Monde** : la carte couvre le monde entier, sans service extérieur. En zoomant, les aéroports puis leurs pistes apparaissent, avec leurs numéros. En dézoomant ou en s’éloignant de chez soi, tous les avions du flux agrégé s’affichent, sans tenir compte de la portée choisie.
+- **Militaires** : le menu Trafic de la carte et du replay peut n'afficher que les avions signalés militaires par tar1090-db ou plane-alert-db. Un avion absent de ces listes n'apparaît pas.
 - **Instruments** : vitesse, altitude, cap, modes du pilote automatique et valeurs choisies à bord, avec leur tendance à 10 secondes. « Cockpit plein écran » y ajoute un écran de navigation : trace, vent et avions proches. La présentation suit l'avion (Airbus, Boeing ou cadrans ronds) ou se choisit. Ce que l'avion n'émet pas reste vide.
 - **Approche** : près de l'aéroport suivi, l'écart avec l'axe de piste et le plan de descente à 3° est calculé d'après la position et l'altitude. C'est une estimation, pas l'ILS de l'avion.
 - **Carnet** : les jours de passage de chaque avion, conservés sans limite, et un bilan par mois.

@@ -72,6 +72,7 @@ const FILTRES = {
   tous: () => true,
   proche: (a) => a.km !== null && a.km < 15,
   sol: (a) => a.au_sol,
+  militaire: (a) => a.remarquable === "militaire",
   urgence,
 };
 /* La portée choisie masque ce qui est plus loin. Sans position, seul ce que l'antenne locale reçoit est gardé. */
