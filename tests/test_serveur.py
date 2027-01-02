@@ -1001,6 +1001,36 @@ class HomeAssistant(unittest.TestCase):
         self.assertIsNone(self.h.passage("arrivee", "RAM726", None, self.T + 20000))
         self.assertIsNone(self.h.passage("arrivee", None, None, self.T))
 
+    def test_memoire(self):
+        T, memoire = self.T, self.acces.with_name("annonces.json")
+        mvt = lambda code, indicatif, immat, t: {"t": t, "sens": "arrivee", "hex": code, "indicatif": indicatif, "immat": immat, "type": "B738", "compagnie": "Royal Air Maroc Compagnie Nationale"}
+        captes = [mvt("aaaaaa", "RAM726", "CN-ROA", T - 1800), mvt("bbbbbb", "RAM5", "CN-XYZ", T - 1000), mvt("cccccc", "RAM6", "CN-XYY", T + 100)]
+        vols = self.etats["sensor.flightradar24_airport_arrivals"]["attributes"]["flights"]
+        vols[0].update(airline_icao="RAM", airline_short="Royal Air Maroc")
+        def neuf():
+            h = tableaux.Tableaux(self.acces, {}, ("LIL", "LFQQ"), None, lambda depuis: captes, memoire)
+            h._recharger()
+            return h
+        self.regler()
+        lire = lambda h: {v["hex"]: (v["numero"], v.get("hors"), v["compagnie"]) for v in h.tableau(("LIL",), T + 200)["arrivee"]["vols"] if v["hex"]}
+        attendu = {"aaaaaa": ("AT726", None, "Royal Air Maroc"),
+                   "bbbbbb": (None, False, "Royal Air Maroc"),   # capté avant le premier relevé : rien ne dit qu'il était absent
+                   "cccccc": (None, True, "Royal Air Maroc")}
+        h = neuf()
+        self.assertTrue(h.relever(T))
+        self.assertEqual(lire(h), attendu)
+        del vols[0]                                   # retiré par Home Assistant, puis le radar redémarre
+        h = neuf()
+        self.assertTrue(h.relever(T + 120))
+        self.assertEqual(lire(h)["aaaaaa"][:2], ("AT726", None))
+        self.assertEqual(lire(h)["cccccc"][1], True)
+        self.assertEqual(h._depuis, T)
+        h = neuf()
+        h.relever(T + 50000)                          # longue interruption : la mémoire a un trou
+        self.assertEqual(h._depuis, T + 50000)
+        memoire.write_text("abîmé")
+        self.assertTrue(neuf().relever(T))
+
     def test_captes(self):
         T, entendus = self.T, [("aaaaaa", "RAM726", None, self.T - 1600), ("aaaaaa", "RAM727", "CN-ROA", self.T - 100),   # le même avion repart sous un autre indicatif
                                ("bbbbbb", None, "EC-NQN", self.T - 60), ("cccccc", None, "7T-VKN", self.T - 60), ("dddddd", None, None, self.T)]
@@ -1028,6 +1058,7 @@ class HomeAssistant(unittest.TestCase):
                   mvt("arrivee", "eeeeee", "EJU12AB", "OE-INW", T - 500),  # vol annoncé sans avion, même compagnie
                   mvt("arrivee", "ffffff", None, "F-GABC", T - 7000), mvt("depart", "bbbbbb", "VOE5BN", None, T + 2600)]
         self.h.mouvements = lambda depuis: [dict(m) for m in captes if m["t"] >= depuis]
+        self.h._depuis = self.h._vu_a = T - 9000   # le tableau est suivi depuis un moment
         self.regler()
         lire = lambda sens, t=T: [(v["numero"] or v["immat"], v["situation"], v.get("hors", False), v["capte"]) for v in self.h.tableau(("LIL", "LFQQ"), t)[sens]["vols"]]
         self.assertEqual(lire("arrivee")[:4], [("XX1", "pose", False, None), ("F-GABC", "pose", True, T - 7000), ("AT726", "pose", False, T - 1490), ("U29", "pose", False, T - 500)])

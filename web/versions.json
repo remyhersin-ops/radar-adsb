@@ -1,5 +1,13 @@
 [
   {
+    "version": "1.4.1",
+    "date": "2027-01-02",
+    "nouveautes": [
+      "Tableau des vols : un vol annoncé puis retiré après son atterrissage n’est plus en violet, même après une mise à jour du radar",
+      "Tableau des vols : nom court des compagnies"
+    ]
+  },
+  {
     "version": "1.4",
     "date": "2027-01-02",
     "nouveautes": [
