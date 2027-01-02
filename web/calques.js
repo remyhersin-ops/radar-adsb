@@ -151,7 +151,7 @@ const Calques = (() => {
       const ordre = ["tma", "ctr", "d", "r", "p"];
       couches.espaces = L.layerGroup(ordre.map((g) => L.polygon(d.zones.filter((z) => z.g === g && garder_(z)).map((z) => [z.points]), { pane: "espaces", interactive: false, className: "espace " + g, smoothFactor: 1 })), { attribution: "Espaces aériens " + d.source }).addTo(carte);
     }
-    return { texte: `Espaces aériens du ${new Date(d.date + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}`, cles: [["ctr", "e-ctr", "aéroport (CTR)"], ["tma", "e-tma", "approche (TMA)"], ["r", "e-r", "interdite, réglementée ou dangereuse"]].filter(([g]) => TYPES[choix("espaces")].includes(g)).map((x) => x.slice(1)) };
+    return { texte: `Espaces aériens du ${new Date(d.date + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }).replace(PREMIER, "1er ")}`, cles: [["ctr", "e-ctr", "aéroport (CTR)"], ["tma", "e-tma", "approche (TMA)"], ["r", "e-r", "interdite, réglementée ou dangereuse"]].filter(([g]) => TYPES[choix("espaces")].includes(g)).map((x) => x.slice(1)) };
   }
   function dedans(l, la, lo) {
     let oui = false;
@@ -288,7 +288,7 @@ const Calques = (() => {
     }
     if (d.relief === "calcul") phrases.push("Le calcul du relief est en cours, il prend quelques minutes la première fois.");
     if (d.relief === "indisponible") phrases.push("Le relief n’a pas pu être téléchargé, nouvel essai dans une heure.");
-    if (d.depuis) phrases.push(`Captée depuis le ${new Date(d.depuis + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long" }).replace(/^1 /, "1er ")}, sur ${d.jours} jours au plus.`);
+    if (d.depuis) phrases.push(`Captée depuis le ${new Date(d.depuis + "T12:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long" }).replace(PREMIER, "1er ")}, sur ${d.jours} jours au plus.`);
     phrases.push("Les immeubles et les arbres proches ne sont pas comptés. Règle la hauteur de l’antenne au-dessus du sol pour un calcul juste.");
     note.textContent = phrases.join(" ");
   }

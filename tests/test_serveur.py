@@ -42,6 +42,16 @@ class Exemple(unittest.TestCase):
             time.strptime(v["date"], "%Y-%m-%d")
             self.assertTrue(v["nouveautes"])
 
+    def test_encore_recu(self):
+        """« Voir sur la carte » n'est proposé que pour un avion reçu en ce moment."""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "aircraft.csv").write_text("3900A9;F-AAAA;A320;00;;;\n3900FF;F-BBBB;A320;00;;;\n")
+            s = serveur.creer_serveur("127.0.0.1", 0, [serveur.SourceDemo(EXEMPLE)], {}, serveur.Fiches(d))
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+            lire = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+            self.assertEqual([json.loads(lire(f"http://127.0.0.1:{s.server_port}/api/fiche/{c}").read())["direct"] for c in ("3900a9", "3900ff")], [True, False])
+            s.shutdown(); s.server_close()
+
     def test_station(self):
         s = serveur.etat_station([serveur.SourceDemo(EXEMPLE)])["sources"][0]
         self.assertEqual((s["avions"], s["positions"], s["vus"], s["pic"]), (11, 9, 11, 11))

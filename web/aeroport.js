@@ -99,7 +99,7 @@ const Terrain = (() => {
       const t = new Date(), o = { timeZone: a.fuseau || "UTC" };
       fort.textContent = t.toLocaleTimeString("fr-FR", { ...o, hour: "2-digit", minute: "2-digit" });
       const utc = a.fuseau ? new Intl.DateTimeFormat("fr-FR", { ...o, timeZoneName: "shortOffset" }).formatToParts(t).find((x) => x.type === "timeZoneName")?.value.replace("−", "-") : "UTC";
-      det.textContent = `${t.toLocaleDateString("fr-FR", { ...o, weekday: "long", day: "numeric", month: "long" })} (${utc})`;
+      det.textContent = `${t.toLocaleDateString("fr-FR", { ...o, weekday: "long", day: "numeric", month: "long" }).replace(PREMIER, "1er ")} (${utc})`;
     };
     heure();
     const act = ajouter(z, "div", undefined, "actions"), bouton = (texte, f) => { const b = ajouter(act, "button", texte); b.type = "button"; b.onclick = () => { d.close(); f(); }; };
@@ -109,7 +109,7 @@ const Terrain = (() => {
     if (a.iata) for (const [n, c] of [["Tableau des arrivées", "arrivals"], ["Tableau des départs", "departures"]])
       liens.push(Object.assign(ajouter(act, "a", n), { href: `https://www.flightradar24.com/data/airports/${encodeURIComponent(a.iata.toLowerCase())}/${c}`, target: "_blank", rel: "noreferrer" }));
     if (a.iata) liens.push(ajouter(z, "p", "Les tableaux s’ouvrent sur Flightradar24.", "doux"));
-    const zh = ajouter(z, "section", undefined, "vols"), zm = ajouter(z, "section"), zt = ajouter(z, "section");
+    const zm = ajouter(z, "section"), zh = ajouter(z, "section", undefined, "vols"), zt = ajouter(z, "section");
     ajouter(zm, "h3", "Météo"); ajouter(zm, "p", "Chargement…", "doux");
     trafic(zt, r.autour);
     zh.dataset.titre = "h3"; zh.hidden = true;

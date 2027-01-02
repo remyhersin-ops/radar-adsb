@@ -37,7 +37,7 @@ Une marque verte signale les vols captés par l'antenne. À l'aéroport surveill
 
 - **Carte** : l'avion choisi laisse la trace de sa dernière heure, avec son profil vertical. Sous 5 000 ft et à moins de 150 km, l'altitude est corrigée avec la pression de l'aéroport ; au-dessus, elle est donnée en niveau de vol.
 - **Monde** : la carte couvre le monde entier, sans service extérieur. En zoomant, les aéroports puis leurs pistes apparaissent, avec leurs numéros. En dézoomant ou en s’éloignant de chez soi, tous les avions du flux agrégé s’affichent, sans tenir compte de la portée choisie.
-- **Militaires** : le menu Trafic de la carte et du replay peut n'afficher que les avions signalés militaires par tar1090-db ou plane-alert-db. Un avion absent de ces listes n'apparaît pas.
+- **Militaires** : le menu Avions de la carte et du replay peut n'afficher que les avions signalés militaires par tar1090-db ou plane-alert-db. Un avion absent de ces listes n'apparaît pas.
 - **Recherche** : par vol, type, compagnie ou immatriculation, parmi tous les avions en vol reçus. Le même champ filtre la carte. Les menus Modèle et Compagnie suivent le trafic affiché.
 - **Calques** (bouton sous les autres, à droite de la carte) :
   - *Pluie* : la dernière image de RainViewer, chargée par le navigateur. Usage personnel, zoom 7 au plus (agrandi ensuite).
@@ -45,13 +45,14 @@ Une marque verte signale les vols captés par l'antenne. À l'aéroport surveill
   - *Espaces aériens* : CTR, TMA et zones interdites, réglementées ou dangereuses de métropole, d'après les données du Service de l'Information Aéronautique (Licence Ouverte). Fichier embarqué, simplifié à une centaine de mètres près et daté dans la légende ; il se refait avec `outils/fabriquer_espaces.py`. Deux menus choisissent le type et la tranche d'altitude. La fiche de l'avion cite les zones où il vole ; une limite comptée depuis le sol n'y est retenue que si elle est certaine. Non destiné à la navigation.
   - *Brouillage GPS* : comme [gpsjam.org](https://gpsjam.org/faq/), la part des avions dont la précision annoncée (NACp) est sous 7, par hexagone et sur 24 heures, à partir de 2 %. Un avion est retiré par tranche de 3 heures pour éviter les fausses zones.
   - *Portée* : le plus loin capté sur 30 jours, et le possible selon le relief (rayon radio de 4/3 de la Terre), vers 10 000, 20 000 et 35 000 ft. Le calcul se fait sur la machine : seules des dalles d'altitude de 100 km de côté sont téléchargées, une fois. La hauteur de l'antenne se règle dans la page Station (10 m par défaut).
+- **D'une page à l'autre** : la fiche ouverte depuis le Carnet, le Journal ou un tableau des vols a un bouton « Voir sur la carte » tant que l'avion est reçu.
 - **Favoris** : avions et compagnies choisis depuis une fiche. La liste est commune à tous les appareils.
 - **Journal** : militaires, rares, favoris et vols inhabituels captés par l'antenne, codes d'urgence de toutes les sources. Inhabituel : deux tours dans le même sens en 20 minutes, ou cinq lignes parallèles, au-dessus de 1 500 ft et hors planeurs. Sans notification.
 - **Instruments** : vitesse, altitude, cap, modes du pilote automatique et valeurs choisies à bord, avec leur tendance à 10 secondes. « Cockpit plein écran » y ajoute un écran de navigation : trace, vent et avions proches. La présentation suit l'avion (Airbus, Boeing ou cadrans ronds) ou se choisit. Ce que l'avion n'émet pas reste vide.
 - **Approche** : près de l'aéroport suivi, l'écart avec l'axe de piste et le plan de descente à 3° est calculé d'après la position et l'altitude. C'est une estimation, pas l'ILS de l'avion.
 - **Page d'un aéroport** : en touchant son nom sur la carte ou dans un trajet. Heure locale, météo (METAR et TAF) et avions au sol, en montée ou en descente à moins de 40 km, d'après les sources reçues. Les horaires publiés s'ouvrent sur Flightradar24.
 - **Santé de l'antenne** (page Station) : messages par seconde, force moyenne du signal et coupures d'au moins une minute. L'alerte de baisse compare les messages reçus par avion entendu, hier et les jours d'avant : elle ne dépend pas du trafic.
-- **Trafic** (dans le Carnet) : avions par heure, jour de la semaine et mois, part des compagnies et des modèles sur 30 jours.
+- **Statistiques** (dans le Carnet) : avions par heure, jour de la semaine et mois, part des compagnies et des modèles sur 30 jours.
 - **Carnet** : les jours de passage de chaque avion, conservés sans limite, et un bilan par mois.
 - **Aéroport** : une approche suivie d'une remontée dans les 4 minutes est une remise de gaz, ou un toucher si l'avion a été vu au sol. La part de chaque piste et ses changements portent sur 30 jours.
 

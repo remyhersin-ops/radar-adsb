@@ -22,7 +22,7 @@ const Favoris = (() => {
     z.replaceChildren(...l.map(([genre, cle, nomF, texte]) => {
       const oui = a_(genre, cle), b = document.createElement("button");
       b.type = "button";
-      b.textContent = `${oui ? "★" : "☆"} ${texte}`;
+      b.textContent = `${oui ? "♥\uFE0E" : "♡"} ${texte}`;
       b.setAttribute("aria-pressed", oui);
       b.setAttribute("aria-label", `${nomF} : ${oui ? "retirer des favoris" : "ajouter aux favoris"}`);
       b.onclick = () => {
@@ -38,9 +38,9 @@ const Favoris = (() => {
     z.hidden = !pret;
     $("j-favoris-titre").textContent = liste.length ? `Tes favoris (${liste.length})` : "Tes favoris";
     $("j-favoris-aide").textContent = liste.length ? "Chaque passage capté par ton antenne est noté ici. Touche un favori pour le retirer."
-      : "Aucun pour l’instant. Sur la fiche d’un avion, touche l’étoile de l’avion ou de sa compagnie : leurs passages seront notés ici.";
+      : "Aucun pour l’instant. Sur la fiche d’un avion, touche le cœur de l’avion ou de sa compagnie : leurs passages seront notés ici.";
     $("j-favoris-liste").replaceChildren(...[...liste].sort((a, b) => a.genre.localeCompare(b.genre) || a.nom.localeCompare(b.nom)).map((f) => {
-      const li = document.createElement("li"), b = ajouter(li, "button", `★ ${f.nom}`);
+      const li = document.createElement("li"), b = ajouter(li, "button", `♥\uFE0E ${f.nom}`);
       b.type = "button";
       ajouter(b, "small", f.genre === "compagnie" ? "compagnie" : "avion");
       b.setAttribute("aria-label", `Retirer ${f.nom} des favoris`);

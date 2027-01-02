@@ -1,5 +1,17 @@
 [
   {
+    "version": "1.4",
+    "date": "2027-01-02",
+    "nouveautes": [
+      "Téléphone et tablette : la carte commence plus haut, et les silhouettes rapetissent quand il y a foule",
+      "« Voir sur la carte » dans la fiche d’un avion ouverte depuis le Carnet, le Journal, Lesquin ou un aéroport",
+      "Filtres rangés avant l’affichage, et règle d’altitude disponible aussi dans le Replay",
+      "Mots accordés : « Avions » pour le filtre, « Liste des avions » sous la carte, « Statistiques » dans le Carnet",
+      "Favoris marqués d’un cœur, pour ne plus les confondre avec l’étoile des avions rares",
+      "Page Station : sources et réception regroupées, période indiquée pour chaque mesure, et valeur de chaque jour au toucher"
+    ]
+  },
+  {
     "version": "1.3",
     "date": "2027-01-02",
     "nouveautes": [
