@@ -1107,6 +1107,39 @@ class HomeAssistant(unittest.TestCase):
         self.h.relever(T + 2700)   # retiré par Home Assistant une fois parti : il reste, et n'est pas « hors tableau »
         self.assertEqual(lire("depart", T + 2700), [("V72783", "parti", False, T + 2600)])
 
+    def test_retire_a_son_heure(self):
+        T, captes = self.T, []
+        vols = {s: self.etats[f"sensor.flightradar24_airport_{s}"]["attributes"]["flights"] for s in ("arrivals", "departures")}
+        depart = lambda numero, quand, statut="estimated": self.vol("depart", numero, numero + "X", None, "Essai", statut, time_scheduled_departure=quand)
+        vols["departures"][:] = [depart("AT727", T - 300), depart("TARD", T + 3600), depart("REPORTE", T - 60), depart("ANNULE", T), depart("DEMAIN", T - 120)]
+        vols["arrivals"][:] = [self.vol("arrivee", "VOL", "VOLX", None, "Essai", time_real_departure=T - 5000, time_scheduled_arrival=T), self.vol("arrivee", "SOL", "SOLX", None, "Essai", time_scheduled_arrival=T)]
+        self.h.mouvements = lambda depuis: [dict(m) for m in captes if m["t"] >= depuis]
+        self.h.entendus = lambda depuis: [("aaaaaa", "AT727X", None, T + 400)]
+        self.regler()
+        vols["departures"][:] = [depart("REPORTE", T + 7200), depart("ANNULE", T, "canceled"), depart("DEMAIN", T + 86280)]
+        self.h.relever(T + 120)
+        vols["departures"].pop(1); vols["arrivals"].clear()
+        self.h.relever(T + 240)
+        self.h.noter_captes(T + 400)
+        lire = lambda sens, t: {(v["numero"], v["prevu"] - T): v["situation"] for v in self.h.tableau(("LIL",), t)[sens]["vols"]}
+        prevus = {("REPORTE", 7200): "prevu", ("DEMAIN", 86280): "prevu"}
+        self.assertEqual(lire("depart", T + 300), {("AT727", -300): "en_cours", ("DEMAIN", -120): "en_cours", **prevus})
+        self.assertEqual(lire("arrivee", T + 300), {("VOL", 0): "en_cours"})   # l'autre n'avait pas décollé
+        self.assertEqual(lire("depart", T + 3000)[("AT727", -300)], "non_confirme")
+        v = self.h.tableau(("LIL",), T + 3000)["depart"]["vols"][0]
+        self.assertEqual((v["numero"], v["reel"], v["capte"], "vu" in v), ("AT727", None, T + 400, False))
+        captes.append({"t": T + 500, "sens": "depart", "hex": "aaaaaa", "indicatif": "AT727X", "immat": None})
+        v = self.h.tableau(("LIL",), T + 3000)["depart"]["vols"][1]
+        self.assertEqual((v["situation"], v["reel"], "vu" in v), ("parti", T + 500, False))
+        self.assertEqual(lire("depart", T + 12000), prevus)
+        r = self.h.tableau(("LIL",), T + 12000, [{"indicatif": "AT727X", "immat": None, "hex": "aaaaaa", "source": "locale"}], True)   # deux jours, du plus récent au plus ancien
+        self.assertEqual([(v["numero"], v["situation"], v["direct"]) for v in r["depart"]["vols"]], [("AT727", "parti", False), ("ANNULE", "annule", False), ("DEMAIN", "non_confirme", False)])
+        self.assertEqual((r["passe"], r["depuis"]), (True, T))
+        vols["departures"].clear()
+        self.h.relever(T + 47 * 3600)
+        self.assertEqual(len(self.h.tableau(("LIL",), T + 47 * 3600, passe=True)["depart"]["vols"]), 3)
+        self.assertEqual(self.h.tableau(("LIL",), T + 49 * 3600, passe=True)["depart"]["vols"], [])
+
     def test_refus_et_panne(self):
         self.assertFalse(self.regler("mauvais"))
         self.assertTrue(self.h._refuse)  # on n'insiste pas : Home Assistant peut bannir une adresse

@@ -30,9 +30,14 @@ VIEUX_S = 3600            # au-delà, le tableau est signalé comme ancien
 PASSE_S = 3600            # un vol terminé reste affiché une heure
 CAPTES_S = 30
 OUBLI_S = 12 * 3600       # après une plus longue interruption, des vols ont pu être annoncés puis retirés sans être vus
-GARDE_S = 26 * 3600       # pour donner sa ville à un mouvement capté dans les dernières 24 h
+GARDE_S = 50 * 3600       # les vols annoncés restent en mémoire, pour l'historique et la ville des mouvements captés
+HISTORIQUE_S = 48 * 3600
+ENTENDUS_S = 26 * 3600
 PROCHE_S = 2 * 3600
 ICI_PASSE_S = 3 * 3600   # à l'aéroport surveillé par l'antenne, les vols terminés restent plus longtemps
+RETRAIT_S = 15 * 60       # retiré plus longtemps avant son heure, un vol a sans doute été annulé ou reprogrammé
+SANS_NOUVELLE_S = 30 * 60 # au-delà, le mouvement d'un vol retiré aurait dû être capté
+ANNULES = ("annule", "deroute")
 FAMILLE = {"EJU": "EZY", "EZS": "EZY"}  # easyJet vole sous trois indicatifs
 SENS = {"arrivee": ("arrivals", "arrival"), "depart": ("departures", "departure")}
 
@@ -317,8 +322,7 @@ class Tableaux:
             for code in suivis:
                 for sens, s in tableaux[code].items():
                     for v in s["vols"]:
-                        if v["situation"] not in ("annule", "deroute"):
-                            self._passages[cle(v)] = v
+                        self._passages[cle(v)] = {**v, "vu": int(t)}
             self._passages = {c: v for c, v in self._passages.items() if instant(v) > t - GARDE_S}
         if suivis:
             self._retenir()
@@ -328,7 +332,7 @@ class Tableaux:
 
     def noter_captes(self, t):
         """Retient quel avion entendu par l'antenne faisait quel vol, même une fois qu'il est parti."""
-        recents = self.entendus(t - GARDE_S) if self.entendus else []
+        recents = self.entendus(t - ENTENDUS_S) if self.entendus else []
         par_vol, par_plaque = {}, {}
         for x in recents:
             if x[1]:
@@ -336,15 +340,19 @@ class Tableaux:
             if x[2]:
                 par_plaque.setdefault(plaque(x[2]), []).append(x)
         with self._verrou:
-            for v in (v for tableau in self._tableaux.values() for s in tableau.values() for v in s["vols"]):
+            annonces = [v for tableau in self._tableaux.values() for s in tableau.values() for v in s["vols"]]
+            for v in (*annonces, *(v for v in self._passages.values() if instant(v) > t - ICI_PASSE_S)):  # même déjà retiré par Home Assistant
                 for code, indicatif, immat, quand in (*par_vol.get(v["indicatif"], ()), *(par_plaque.get(plaque(v["immat"]), ()) if v["immat"] else ())):
                     connu = self._captes.get(cle(v))
                     if est_capte(v, indicatif, immat, quand) and (not connu or quand > connu["t"]):
                         self._captes[cle(v)] = {"hex": code, "t": quand}
             self._captes = {c: x for c, x in self._captes.items() if x["t"] > t - GARDE_S}
 
-    def tableau(self, codes, t, avions=()):
-        """Le tableau d'un aéroport, d'après ses codes (IATA et OACI). Les avions reçus sont reliés à leur vol."""
+    def tableau(self, codes, t, avions=(), passe=False):
+        """Le tableau d'un aéroport, d'après ses codes (IATA et OACI). Les avions reçus sont reliés à leur vol.
+
+        passe : les vols terminés des deux derniers jours, du plus récent au plus ancien, à l'aéroport surveillé seulement.
+        """
         with self._verrou:
             etat, erreur = self.etat, self.erreur
             trouves = [self._tableaux[c] for c in codes if c in self._tableaux]
@@ -354,38 +362,55 @@ class Tableaux:
         locaux = {a["hex"] for a in avions if a["source"] == "locale"}
         recus = {a["indicatif"]: a["hex"] for a in avions if a["indicatif"]}
         plaques = {plaque(a["immat"]): a["hex"] for a in avions if a["immat"]}
-        reponse = {"etat": etat, "erreur": erreur}
         ici = bool(self.garder & set(codes))
-        captes_ici = self.mouvements(t - ICI_PASSE_S) if ici and self.mouvements else []
+        passe = passe and ici
+        duree = HISTORIQUE_S if passe else ICI_PASSE_S if ici else PASSE_S
+        reponse = {"etat": etat, "erreur": erreur, "passe": passe, "depuis": self._depuis if ici else None}
+        if passe:  # un même indicatif revient chaque jour : l'avion reçu en ce moment ne fait pas ces vols
+            avions, recus, plaques = (), {}, {}
+        captes_ici = self.mouvements(t - duree) if ici and self.mouvements else []
         for sens in SENS:
             # Un aéroport suivi deux fois, sous ses deux codes : le relevé le plus récent.
             s = max((x[sens] for x in trouves if sens in x), key=lambda x: x["a"] or 0, default=None)
             if not s:
                 continue
             vols = []
-            tous = self._completer(sens, s["vols"], captes_ici, t) if ici else s["vols"]
-            for v in sorted(tous, key=lambda v: v["reel"] or v["prevu"] or v["estime"]):
+            tous = self._completer(sens, s["vols"], captes_ici, t, duree) if ici else s["vols"]
+            for v in sorted(tous, key=lambda v: v["reel"] or v["prevu"] or v["estime"], reverse=passe):
+                if passe and (v["situation"] in ("prevu", "en_vol") or instant(v) > t):
+                    continue
                 if "hors" in v:
                     vols.append({**v, "direct": any(a["hex"] == v["hex"] for a in avions)})
                     continue
-                if instant(v) < t - (ICI_PASSE_S if ici else PASSE_S) and v["situation"] != "en_vol":
+                if instant(v) < t - duree and v["situation"] != "en_vol":
                     continue
                 code = recus.get(v["indicatif"])
                 if not code and v["immat"] and v["situation"] in ("en_vol", "parti"):
                     code = plaques.get(plaque(v["immat"]))
                 capte = captes.get(cle(v)) or v.get("mouvement")
-                vols.append({**{c: x for c, x in v.items() if c not in ("debut", "fin", "cie", "mouvement")}, "hex": code or (capte and capte["hex"]), "direct": bool(code),
+                vols.append({**{c: x for c, x in v.items() if c not in ("debut", "fin", "cie", "mouvement", "vu")}, "hex": code or (capte and capte["hex"]), "direct": bool(code),
                              "capte": int(t) if code in locaux else capte and capte["t"]})
             reponse[sens] = {"a": s["a"], "ancien": s["a"] is not None and t - s["a"] > VIEUX_S, "vols": vols}
         return reponse
 
-    def _completer(self, sens, annonces, mouvements, t):
+    def _completer(self, sens, annonces, mouvements, t, duree):
         """Le tableau, plus les vols terminés que Home Assistant a déjà retirés et ceux que seule l'antenne a vus."""
         vols = {cle(v): v for v in annonces}
         with self._verrou:
-            for c, v in self._passages.items():
-                if c[0] == sens and v["reel"] and v["reel"] > t - ICI_PASSE_S:
-                    vols.setdefault(c, v)
+            passages = [v for c, v in self._passages.items() if c[0] == sens]
+            for v in passages:
+                c = cle(v)
+                if c in vols or instant(v) <= t - duree:
+                    continue
+                if v["situation"] in ANNULES:
+                    if duree == HISTORIQUE_S:
+                        vols[c] = v
+                elif v["reel"]:
+                    vols[c] = v
+                elif self._retire(v, passages):
+                    # Home Assistant retire souvent un départ pendant que l'avion roule encore : on ne le dit pas parti.
+                    attente = t - max(instant(v), v["vu"]) < SANS_NOUVELLE_S
+                    vols[c] = {**v, "situation": "en_cours" if attente else "non_confirme"}
         pris, hors = set(), []
         for m in mouvements:
             if m["sens"] != sens:
@@ -406,13 +431,21 @@ class Tableaux:
                              **{c: m.get(c) for c in ("hex", "indicatif", "immat", "type", "compagnie", "ville", "code", "escale")}, "compagnie": nom or m.get("compagnie")})
         return [*vols.values(), *hors]
 
+    @staticmethod
+    def _retire(v, passages):
+        """Vrai si ce vol, sans heure réelle, a quitté le tableau vers son heure, et non parce qu'il est annulé ou reprogrammé."""
+        if "vu" not in v or instant(v) - v["vu"] > RETRAIT_S or (v["sens"] == "arrivee" and not v["decolle"]):
+            return False
+        return not any(u.get("vu", 0) > v["vu"] and (v["numero"] and v["numero"] == u["numero"] or v["indicatif"] and v["indicatif"] == u["indicatif"])
+                       and abs(instant(u) - instant(v)) < 12 * 3600 for u in passages)
+
     def passage(self, sens, indicatif, immat, t, large=False):
         """Le vol du tableau qui correspond à un mouvement capté, ou None.
 
         large : accepte aussi le seul vol sans indicatif ni immatriculation de la même compagnie, à une demi-heure près.
         """
         with self._verrou:
-            vols = [v for (s, _, _), v in self._passages.items() if s == sens]
+            vols = [v for (s, _, _), v in self._passages.items() if s == sens and v["situation"] not in ANNULES]
         for champ, valeur in (("indicatif", indicatif), ("immat", immat)):
             proches = [v for v in vols if valeur and plaque(v[champ]) == plaque(valeur) and abs(instant(v) - t) <= (3 if champ == "indicatif" and not v["reel"] else 1) * PROCHE_S]
             if proches:
