@@ -19,8 +19,49 @@ const Tableau = (() => {
     return v.retard_origine ? ["Départ retardé", "retard"] : ["Prévu", "prevu"];
   }
 
-  function ligne(v, tz) {
-    const li = document.createElement("li"), b = ajouter(li, v.hex ? "button" : "div", undefined, "ligne");
+  /* La fiche d'un vol annoncé, ouverte en touchant sa ligne. */
+  async function ficheVolAnnonce(v, d) {
+    const z = $("detail"), depart = v.sens === "depart", tz = d.fuseau || "UTC";
+    z.innerHTML = '<div class="hero"></div><div class="corps vol"></div><button type="button" class="fermer" aria-label="Fermer" autofocus>✕</button>';
+    const h = z.firstChild, c = z.children[1], a = { hex: v.hex || "", immat: v.immat, type: v.type }, t = ajouter(h, "div", undefined, "texte");
+    h.insertAdjacentHTML("afterbegin", Avions.silhouette(Avions.classe(a), a.type));
+    ajouter(t, "h2", v.numero || v.indicatif || "Vol");
+    ajouter(t, "p", v.compagnie || "Compagnie inconnue");
+    ajouter(t, "p", v.modele || v.type || "Avion pas encore connu", "modele");
+    if (a.hex || a.immat) poserPhoto(h, { ...a, modele: v.modele }, () => h.isConnected);
+    const tr = ajouter(c, "div", undefined, "trajet"), bout = (code, ville, oaci) => Terrain.lien(tr, oaci, (e) => { ajouter(e, "strong", code || "?"); ajouter(e, "span", ville || ""); });
+    const ici = [d.ici.code, d.ici.ville, d.ici.oaci], la = [v.code, v.ville, v.escale];
+    bout(...(depart ? ici : la)); ajouter(tr, "i"); bout(...(depart ? la : ici));
+    const [texte, classe] = etat(v), s = ajouter(c, "p", undefined, "statut");
+    ajouter(s, "em", texte, classe);
+    const estime = v.estime && !v.reel && !["annule", "deroute"].includes(v.situation) ? `${depart ? "Départ" : "Arrivée"} estimé${depart ? "" : "e"} à ${heure(v.estime, tz)}` : v.capte ? `Capté par ton antenne à ${heure(v.capte, tz)}` : "";
+    if (estime) ajouter(s, "span", estime);
+    const dl = ajouter(c, "dl", undefined, "mesures"), note = ajouter(c, "p", undefined, "doux");
+    const remplir = (tzLa) => {
+      const moi = [v.prevu, v.estime, v.reel, tz], autre = [...(v.la_bas || [null, null, null]), tzLa || tz], [dep, arr] = depart ? [moi, autre] : [autre, moi];
+      const jourIci = (q, zone) => q ? heure(q, zone) + (jour(q, zone) === jour(v.prevu || v.reel, tz) ? "" : ` (${new Date(q * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "short", timeZone: zone })})`) : "–";
+      const vol = dep[2] && arr[2] ? [duree(arr[2] - dep[2]), "Temps de vol"] : dep[0] && arr[0] ? [duree(arr[0] - dep[0]), "Durée prévue"] : ["–", "Temps de vol"];
+      mesures(dl, [["Départ prévu", jourIci(dep[0], dep[3])], ["Départ réel", jourIci(dep[2], dep[3])], [vol[1], vol[0]],
+        ["Arrivée prévue", jourIci(arr[0], arr[3])], ["Arrivée réelle", jourIci(arr[2], arr[3])], ...(!arr[2] && arr[1] ? [["Arrivée estimée", jourIci(arr[1], arr[3])]] : []),
+        ["Indicatif radio", v.indicatif || "–"], ["Immatriculation", v.immat || "–"], ["Type", v.type || "–"],
+        ...(v.terminal ? [["Terminal", v.terminal]] : []), ...(v.porte ? [["Porte", v.porte]] : [])]);
+      note.textContent = `${tzLa ? "Heures locales de chaque aéroport." : `Toutes les heures sont celles de ${d.ici.ville}.`} Un tiret : pas encore annoncé. Données Flightradar24, lues dans ton Home Assistant.`;
+    };
+    remplir();
+    if (v.hex) {
+      const act = ajouter(c, "div", undefined, "actions"), bouton = (nom, f) => { const b = ajouter(act, "button", nom); b.type = "button"; b.onclick = () => f(b); };
+      if (v.direct) bouton("Voir sur la carte", async (b) => { b.disabled = true; if (!await voirSurCarte(v.hex)) b.textContent = "N’est plus reçu"; });
+      bouton("Fiche de l’avion", () => detail_(v.hex));
+    }
+    z.querySelector(".fermer").onclick = () => z.close();
+    z.onclick = (e) => { if (e.target === z) z.close(); };
+    if (!z.open) z.showModal();
+    z.scrollTop = 0;
+    if (/^[A-Z]{4}$/.test(v.escale || "")) try { const r = await lireJSON("/api/terrain/" + v.escale); if (r.aeroport.fuseau) remplir(r.aeroport.fuseau); } catch {}
+  }
+
+  function ligne(v, d) {
+    const tz = d.fuseau || "UTC", li = document.createElement("li"), b = ajouter(li, "button", undefined, "ligne");
     if (v.hors) b.classList.add("hors");
     const t = v.reel || v.estime || v.prevu, h = ajouter(b, "time", heure(t, tz));
     if (v.prevu && Math.abs(t - v.prevu) >= 300) { const s = ajouter(h, "s", heure(v.prevu, tz)); s.title = "Heure prévue"; }
@@ -33,11 +74,10 @@ const Tableau = (() => {
     if (v.capte) ajouter(c, "small", v.direct && Date.now() / 1000 - v.capte < 90 ? "✓ Capté en ce moment" : `✓ Capté à ${heure(v.capte, tz)}`, "capte");
     const [texte, classe] = etat(v);
     ajouter(b, "em", texte, classe);
-    if (v.hex) {
-      b.type = "button";
-      if (v.direct || !v.capte) ajouter(c, "small", v.direct ? "Voir l’avion en direct" : "Voir l’avion", "direct");
-      b.onclick = () => detail_(v.hex);
-    }
+    b.type = "button";
+    if (v.direct) ajouter(c, "small", "Avion reçu en direct", "direct");
+    // Un avion seulement capté n'a pas d'horaire : sa fiche d'avion en dit plus.
+    b.onclick = () => "hors" in v ? detail_(v.hex) : ficheVolAnnonce(v, d);
     return li;
   }
 
@@ -61,7 +101,7 @@ const Tableau = (() => {
       const j = jour(v.reel || v.prevu || v.estime, tz);
       if (j !== avant) ajouter(u, "li", j, "jour");
       avant = j;
-      u.append(ligne(v, tz));
+      u.append(ligne(v, d));
     }
     if (!s.vols.length) vide(u, "Aucun vol annoncé pour l’instant.");
     if (s.vols.length > court) {
@@ -87,6 +127,47 @@ const Tableau = (() => {
       ajouter(z, "p", `${d.erreur}. ${/jeton/.test(d.erreur) ? "Sur la VM, relance : sudo radar-homeassistant configurer" : "Nouvel essai automatique toutes les 5 minutes."}`, "note alerte");
     }
     return utile;
+  }
+  return { poser };
+})();
+
+/* Ponctualité d'un aéroport, comptée par le radar à partir des tableaux. */
+const Ponctualite = (() => {
+  const SENS = { arrivee: "Arrivées", depart: "Départs" };
+  const minutes = (m) => m === null ? "–" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
+  function lignes(z, titre, l) {
+    if (!l.length) return;
+    ajouter(z, "h3", titre);
+    for (const x of l) {
+      const d = ajouter(z, "div", undefined, "exact");
+      ajouter(d, "b", x.nom); ajouter(d, "strong", x.vols ? nf(x.a_l_heure, " %") : "–");
+      ajouter(ajouter(d, "span", undefined, "jauge"), "i").style.width = `${x.a_l_heure ?? 0}%`;
+      ajouter(d, "small", [x.vols && `Retard moyen ${minutes(x.retard_min)}`, `${nf(x.vols + x.annules + x.deroutes)} vols`, x.annules && `${nf(x.annules)} annulé${x.annules > 1 ? "s" : ""}`].filter(Boolean).join(", "));
+    }
+  }
+  function dessiner(z, d) {
+    const choix = z._choix ||= { sens: "arrivee" }, s = d[choix.sens], titre = z.dataset.titre || "h2";
+    z.replaceChildren();
+    const h = ajouter(z, titre, "Ponctualité ");
+    ajouter(h, "span", `depuis le ${new Date(d.depuis * 1000).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }).replace(PREMIER, "1er ")}`);
+    const g = ajouter(z, "div", undefined, "segments");
+    g.setAttribute("role", "group"); g.setAttribute("aria-label", "Sens de la ponctualité");
+    for (const [cle, nom] of Object.entries(SENS)) {
+      const b = ajouter(g, "button", nom);
+      b.type = "button"; b.dataset.sens = cle; b.setAttribute("aria-pressed", cle === choix.sens);
+      b.onclick = () => { choix.sens = cle; dessiner(z, d); z.querySelector(`[data-sens="${cle}"]`).focus(); };
+    }
+    mesures(ajouter(z, "dl", undefined, "mesures"), [["À l’heure", s.vols ? nf(s.a_l_heure, " %") : "–"], ["Retard moyen", minutes(s.retard_min)], ["Annulés", nf(s.annules)], ["Vols terminés", nf(s.vols)]]);
+    lignes(z, "Par compagnie", s.compagnies);
+    lignes(z, s === d.depart ? "Par destination" : "Par provenance", s.villes);
+    if (!s.compagnies.length && !s.villes.length) ajouter(z, "p", "Le détail par compagnie et par ville arrive après 5 vols.", "doux");
+    ajouter(z, "p", `À l’heure : moins de ${d.a_l_heure} minutes de retard ${s === d.depart ? "au décollage" : "à l’atterrissage"}. Une avance compte pour zéro. Compté par le radar sur ${d.jours} jours au plus, avec les données Flightradar24 de ton Home Assistant.`, "doux");
+  }
+  async function poser(z, oaci) {
+    let d;
+    try { d = await lireJSON(`/api/terrain/${encodeURIComponent(oaci)}/ponctualite`); } catch { return; }
+    z.hidden = !d.depuis;
+    if (d.depuis) dessiner(z, d);
   }
   return { poser };
 })();

@@ -31,6 +31,17 @@ sudo radar-homeassistant configurer
 La commande demande l'adresse de Home Assistant et un jeton d'accès longue durée, puis vérifie. Un jeton donne tous les droits de son compte : crée pour le radar un utilisateur sans droits d'administration.
 Le jeton reste dans `/etc/radar-adsb/homeassistant.json`, lisible par root et par l'application seulement. Le radar lit l'état des capteurs toutes les 2 minutes et ne demande rien à Flightradar24.
 Une marque verte signale les vols captés par l'antenne. À l'aéroport surveillé, les atterrissages et décollages captés mais absents du tableau s'y ajoutent en violet pendant 3 heures.
+Avec le même accès, le radar reconnaît aussi ces capteurs, sans autre réglage. Ce qui manque ne s'affiche pas :
+
+| Intégration | Dans le radar |
+|---|---|
+| Météo-France | vigilance du département et pluie dans l'heure |
+| AstroWeather | nuages bas, moyens et élevés, pour « À l'œil nu » |
+| [Satellite Spotter](https://github.com/kedube/ha-satellite-spotter) | prochains passages visibles de l'ISS et des satellites |
+| [Blitzortung](https://github.com/mrk-its/homeassistant-blitzortung) | calque des éclairs, lu seulement quand il est affiché. Usage privé, pas un service d'alerte |
+
+La ponctualité est comptée par le radar à partir des tableaux, et gardée 120 jours. Une nouvelle intégration est trouvée en 6 heures au plus, ou tout de suite après `sudo systemctl restart radar-adsb`.
+
 `sudo radar-homeassistant etat` montre les aéroports trouvés, `supprimer` oublie l'accès.
 
 ## Ce que montrent les pages

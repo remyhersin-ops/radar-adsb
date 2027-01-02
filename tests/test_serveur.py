@@ -1,4 +1,5 @@
-import contextlib, gzip, io, json, math, socket, ssl, struct, subprocess, sys, tempfile, threading, time, unittest, urllib.request
+import contextlib, gzip, io, json, math, socket, sqlite3, ssl, struct, subprocess, sys, tempfile, threading, time, unittest, urllib.request
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 RACINE = Path(__file__).resolve().parent.parent
@@ -8,7 +9,9 @@ import calques
 import carnet
 import certificat
 import configurer
+import maison
 import maj
+import ponctualite
 import recompter
 import relief
 import sauvegarde
@@ -540,12 +543,12 @@ class Memoire(unittest.TestCase):
         self.bruts = [self.avion(), self.avion(hex="abcdef", flight="FGXYZ"), self.avion(hex="aaaaaa", flight="RYRAB")]
         for k in range(4): c.observer(T + 5 * k)
         c.ecrire(T + 30)
-        self.assertEqual({(e["hex"], e["genre"]) for e in c.journal()["evenements"]}, {("4ca80b", "favori"), ("abcdef", "favori")})
+        self.assertEqual({(e["hex"], e["genre"]) for e in c.journal()["evenements"] if e["genre"] != "croisement"}, {("4ca80b", "favori"), ("abcdef", "favori")})
         suite = self.ouvrir()  # la liste survit à un redémarrage
         self.assertEqual(suite.favoris["compagnie", "RYR"]["nom"], "Ryanair")
         suite.choisir_favori("compagnie", "RYR", None, False, T)
         self.assertEqual(list(suite.favoris), [("avion", "abcdef")])
-        self.assertEqual(suite.bilan()["journal"], {"favori": 2})
+        self.assertEqual(suite.bilan()["journal"]["favori"], 2)
 
     def voler(self, caps, T=1_700_000_000, pas=5, alt=3000, **k):
         """Fait voler un avion en suivant ces caps, et renvoie les genres notés au Journal."""
@@ -997,7 +1000,7 @@ class HomeAssistant(unittest.TestCase):
             def do_GET(self):
                 cas.demandes += 1
                 cas.recus.append(self.headers.get("Authorization"))
-                e = cas.etats.get(self.path.removeprefix("/api/states/"))
+                e = [{"entity_id": n, **x} for n, x in cas.etats.items()] if self.path == "/api/states" else cas.etats.get(self.path.removeprefix("/api/states/"))
                 bon = self.headers.get("Authorization") == "Bearer bon-jeton"
                 self.send_response(302 if cas.redirige else 401 if not bon else 200 if e else 404)
                 if cas.redirige: self.send_header("Location", "http://127.0.0.1:1/ailleurs")
@@ -1130,6 +1133,125 @@ class HomeAssistant(unittest.TestCase):
         self.assertEqual(lire("https://maison.exemple"), "https://maison.exemple")
         for x in ("192.0.2.1:8123", "http://", "ftp://x", "http://u:p@h:1"):
             self.assertIsNone(lire(x))
+
+    def test_fiche_de_vol(self):
+        v = tableaux.lire_vol(self.vol("depart", "AT727", "RAM727", "CN-ROA", "Casablanca", "estimated", aircraft_model="Boeing 737-8B6", gate="6", terminal=None,
+                                       time_scheduled_departure=self.T, time_estimated_departure=self.T - 480, time_scheduled_arrival=self.T + 11400), "depart")
+        self.assertEqual((v["modele"], v["porte"], v["terminal"], v["la_bas"]), ("Boeing 737-8B6", "6", None, [self.T + 11400, None, None]))
+
+    def ajouter_maison(self):
+        iso = lambda t: datetime.fromtimestamp(t, timezone.utc).isoformat()
+        T = self.T
+        passage = lambda nom, dans, dure=120, **k: {"title": nom + " +3", "satellite": nom, "start": iso(T + dans), "end": iso(T + dans + dure), "peak_elevation": 62.6, "peak_direction": "ESE", "magnitude": .5, "cloud_cover": 80, **k}
+        self.etats.update({
+            "sensor.01_weather_alert": {"state": "yellow", "attributes": {"options": ["green"], "Inondation": "Jaune", "Orages": "Vert", "attribution": "Data provided by Météo-France"}},
+            "sensor.essai_next_rain": {"state": "unknown", "attributes": {"forecast_time_ref": iso(T - 300), "1_hour_forecast": {"0 min": "Temps sec", "10 min": "Pluie faible", "x": "y"}}},
+            "sensor.maison_prochain_passage": {"state": iso(T + 100), "attributes": {"attribution": "Orbits: CelesTrak", "upcoming": [
+                passage("VIEUX", -900), passage("COURT", 50, 9), *(passage(f"SAT {i}", 100 * i) for i in range(1, 8)), passage("ISS (ZARYA)", 90000, cloud_cover=None), {"satellite": 3}]}},
+            "sensor.blitzortung_compteur": {"state": "2", "attributes": {"state_class": "total_increasing", "attribution": "Data provided by blitzortung.org"}},
+            **{f"sensor.astroweather_maison_clouds_area_{n}": {"state": v, "attributes": {}, "last_updated": iso(T - 60)} for n, v in (("low", "41"), ("medium", "8"), ("high", "0"))},
+            "geo_location.lightning_strike_a": {"state": "12", "attributes": {"source": "blitzortung", "latitude": 51.23456, "longitude": 3.5, "publication_date": iso(T - 30)}},
+            "geo_location.lightning_strike_b": {"state": "12", "attributes": {"source": "blitzortung", "latitude": "?", "longitude": 3.5}},
+            "geo_location.seisme": {"state": "12", "attributes": {"source": "usgs", "latitude": 1, "longitude": 3.5}},
+            "sensor.remplissage": {"state": "é" * 200, "attributes": {"liste": [{"entity_id": "geo_location.piege", "x": "blitzortung"}] * 3000}}})
+
+    def test_maison(self):
+        T = self.T
+        m = maison.Maison(self.h)
+        m.tourner(T)
+        self.assertEqual(m.resume(T)["vigilance"], None)
+        self.regler()
+        self.ajouter_maison()
+        m.tourner(T)
+        r = m.resume(T)
+        self.assertEqual(r["vigilance"], {"niveau": "jaune", "risques": [["Inondation", "jaune"]]})
+        self.assertEqual(r["pluie"], {"a": T - 300, "pas": [[0, "Temps sec"], [10, "Pluie faible"]]})
+        self.assertEqual(r["nuages"], {"bas": 41, "moyens": 8, "hauts": 0})
+        self.assertEqual([p["nom"] for p in r["satellites"]], ["SAT 1", "SAT 2", "SAT 3", "SAT 4", "ISS (ZARYA)"])
+        self.assertEqual((r["satellites"][0]["autres"], r["satellites"][4]["iss"], r["satellites"][4]["nuages"]), (3, True, None))
+        self.assertIsNone(m.resume(T + 3600)["pluie"])
+        self.assertIsNone(m.resume(T + 8 * 3600)["nuages"])
+
+        self.assertEqual(m.eclairs(T)["etat"], "attente")
+        m.tourner(T + 1)
+        self.assertEqual(m.eclairs(T + 1), {"etat": "connecte", "a": T + 1, "eclairs": [[51.235, 3.5, T - 30]]})
+        # Sans orage, la liste complète n'est pas demandée.
+        self.etats["sensor.blitzortung_compteur"]["state"] = "0"
+        avant = self.demandes
+        m.tourner(T + 70)
+        self.assertEqual((self.demandes - avant, m.eclairs(T + 70)["eclairs"]), (1, []))
+        # Personne ne regarde : plus aucune demande.
+        m.tourner(T + 299)
+        self.assertEqual(self.demandes - avant, 1)
+
+    def test_maison_refusee(self):
+        self.regler()
+        m = maison.Maison(self.h)
+        self.h._client.jeton = "mauvais"
+        with self.assertRaises(tableaux.Refus):
+            m.tourner(self.T)
+        self.h.refuser("refus")
+        avant = self.demandes
+        m.tourner(self.T + 9999)
+        self.assertEqual(self.demandes, avant)
+
+    def test_ponctualite(self):
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
+        T, p = self.T, ponctualite.Ponctualite(lambda: sqlite3.connect(Path(d.name) / "p.db"))
+        self.h.noter = p.noter
+        self.assertEqual(p.resume(("LIL", "LFQQ"), T), {"depuis": None})
+        self.assertTrue(self.regler())
+        r = p.resume(("LIL", "LFQQ"), T)
+        # Un vol posé 25 minutes en avance, un à l'heure, un annulé : ceux qui volent encore ne comptent pas.
+        self.assertEqual({c: r["arrivee"][c] for c in ("vols", "a_l_heure", "retard_min", "annules")}, {"vols": 2, "a_l_heure": 100, "retard_min": 0, "annules": 1})
+        self.assertEqual((r["depart"]["vols"], r["depart"]["retard_min"], r["arrivee"]["compagnies"]), (0, None, []))
+        vol = lambda i, retard: {"numero": f"A{i}", "indicatif": None, "situation": "parti", "prevu": T - i * 60, "reel": T - i * 60 + retard * 60, "compagnie": "Essai", "ville": "Nice"}
+        p.noter({"CRL": {"depart": {"vols": [vol(i, r) for i, r in enumerate((0, 14, 15, 40, -30))]}}}, T)
+        p.noter({"CRL": {"depart": {"vols": [vol(3, 60)]}}}, T)  # l'heure réelle a été corrigée
+        s = p.resume(("CRL", None), T)["depart"]
+        self.assertEqual(s["compagnies"], [{"nom": "Essai", "vols": 5, "a_l_heure": 60, "retard_min": 18, "annules": 0, "deroutes": 0}])
+        p.noter({}, T + 200 * 86400)
+        self.assertEqual(p.resume(("CRL",), T), {"depuis": None})
+
+
+class Croisement(unittest.TestCase):
+    def avion(self, code, lat=50.6, lon=3.0, ft=30000, cap=90, **k):
+        return {"hex": code, "indicatif": code.upper(), "immat": None, "type": "A320", "modele": None, "source": "locale", "squawk": None, "au_sol": False, "position_recente": True,
+                "position_age_s": 0, "vu_s": 0, "lat": lat, "lon": lon, "altitude_ft": ft, "cap": cap, "vitesse_kt": 400, "vario_ft_min": 0, "tech": {}, "distance_nm": 10, **k}
+
+    def deux(self, a, b):
+        c = carnet.croisements.Croisements()
+        self.assertEqual(c.noter([a, b], 0), [])  # un seul relevé ne suffit pas
+        return [(x["hex"], y["hex"], round(km, 1), ft) for x, y, km, ft in c.noter([a, b], 5)]
+
+    def test_reconnaitre(self):
+        a = self.avion("aaaaaa")
+        self.assertEqual(self.deux(self.avion("bbbbbb", lat=50.63, ft=30600), a), [("aaaaaa", "bbbbbb", 3.3, 600)])
+        for b in (dict(lat=50.65), dict(ft=31000), dict(ft=30975), dict(au_sol=True), dict(position_age_s=9), dict(cap=None), dict(indicatif="AAAAAA"), dict(position_recente=False)):
+            self.assertEqual(self.deux(a, self.avion("bbbbbb", **b)), [], b)
+        # En approche de pistes parallèles, rien ; des caps croisés à la même hauteur, si.
+        self.assertEqual(self.deux(self.avion("aaaaaa", ft=4000), self.avion("bbbbbb", lat=50.62, ft=4000, cap=95)), [])
+        self.assertEqual(len(self.deux(self.avion("aaaaaa", ft=4000), self.avion("bbbbbb", lat=50.62, ft=4000, cap=190))), 1)
+        # Une position vieille de 5 s est avancée le long de la route avant de mesurer.
+        self.assertEqual(self.deux(a, self.avion("bbbbbb", lon=3.0, position_age_s=5))[0][2], 1.0)
+
+    def test_journal(self):
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
+        class Source:
+            avions = []
+            def lire(self): return {"etat": "connectee"}, self.avions
+        s = Source()
+        fiches = serveur.Fiches(Path(d.name))
+        c = carnet.Carnet(Path(d.name) / "carnet.db", [s], lambda _: {"avions": s.avions}, fiches)
+        for i, ecart in enumerate((.04, .03, .01, .02, .03)):
+            s.avions = [self.avion("aaaaaa"), self.avion("bbbbbb", lat=50.6 + ecart, ft=30500), self.avion("cccccc", lat=50.6 - ecart, ft=29500)]
+            c.observer(1_700_000_000 + 5 * i)
+        c.ecrire(1_700_000_100)
+        l = c.journal()["evenements"]
+        self.assertEqual({(e["hex"], json.loads(e["categorie"])["hex"], json.loads(e["categorie"])["km"], json.loads(e["categorie"])["pieds"]) for e in l},
+                         {("aaaaaa", "bbbbbb", 1.1, 500), ("aaaaaa", "cccccc", 1.1, 500)})
+        self.assertEqual({e["genre"] for e in l}, {"croisement"})
+        self.assertEqual(c.bilan()["journal"], {"croisement": 2})
 
 
 class Reseau(unittest.TestCase):

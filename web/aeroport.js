@@ -109,10 +109,11 @@ const Terrain = (() => {
     if (a.iata) for (const [n, c] of [["Tableau des arrivées", "arrivals"], ["Tableau des départs", "departures"]])
       liens.push(Object.assign(ajouter(act, "a", n), { href: `https://www.flightradar24.com/data/airports/${encodeURIComponent(a.iata.toLowerCase())}/${c}`, target: "_blank", rel: "noreferrer" }));
     if (a.iata) liens.push(ajouter(z, "p", "Les tableaux s’ouvrent sur Flightradar24.", "doux"));
-    const zm = ajouter(z, "section"), zh = ajouter(z, "section", undefined, "vols"), zt = ajouter(z, "section");
+    const zm = ajouter(z, "section"), zh = ajouter(z, "section", undefined, "vols"), zp = ajouter(z, "section", undefined, "ponctualite"), zt = ajouter(z, "section");
     ajouter(zm, "h3", "Météo"); ajouter(zm, "p", "Chargement…", "doux");
     trafic(zt, r.autour);
-    zh.dataset.titre = "h3"; zh.hidden = true;
+    zh.dataset.titre = zp.dataset.titre = "h3"; zh.hidden = zp.hidden = true;
+    Ponctualite.poser(zp, a.oaci);
     const horaires = async () => { if (await Tableau.poser(zh, a.oaci)) for (const l of liens.splice(0)) l.remove(); };
     horaires();
     let tours = 0;

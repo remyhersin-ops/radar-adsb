@@ -570,3 +570,20 @@ body.en-cockpit { overflow: hidden; }
 .page > *, #p-station > * { min-width: 0; }
 #st-maj .actions { margin-bottom: 6px; }
 @media (min-width: 900px) { #p-station .double { grid-column: span 2; } }
+/* Le ciel de la maison, la ponctualité et les croisements */
+#fiche #f-oeil { margin-top: 8px; font-size: 13px; }
+#chez h3, #a-ponctualite h3, .ponctualite h3 { margin-top: 12px; } #chez h3 { font-size: 13px; color: var(--doux); font-weight: 600; } #chez p { font-size: 14px; } #chez p.doux { margin-top: 12px; font-size: 12px; }
+.vigilance { display: flex; align-items: center; gap: 8px; } .vigilance i { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--doux); }
+.v-vert { background: #3aa655; } .v-jaune { background: #ffd83a; } .v-orange { background: #f28c1e; } .v-rouge { background: #d3202f; }
+.averse { display: flex; gap: 2px; height: 14px; margin-top: 6px; } .averse i { flex: 1 1 0; border-radius: 3px; background: var(--creux); box-shadow: inset 0 0 0 1px var(--trait); }
+.averse .p1 { background: #7cc4ee; } .averse .p2 { background: #2f86cf; } .averse .p3 { background: #143f8f; box-shadow: inset 0 0 0 1px #7cc4ee; } #chez .averse-bouts { display: flex; justify-content: space-between; font-size: 12px; color: var(--doux); }
+.passages li { display: flex; gap: 12px; padding: 8px 0; } .passages li + li { border-top: 1px solid var(--trait); } .passages time { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; } .passages b, .passages small { display: block; } .passages small { font-size: 12px; color: var(--doux); } .passages .iss b { color: var(--accent); }
+#a-ponctualite .segments, .ponctualite .segments { display: flex; gap: 4px; padding: 3px; margin: 8px 0 12px; background: var(--creux); border: 1px solid var(--trait); border-radius: 12px; } #a-ponctualite .segments button, .ponctualite .segments button { flex: 1; min-height: 40px; }
+#a-ponctualite h2 span, .ponctualite > h3 > span { font-size: 13px; font-weight: 500; color: var(--doux); }
+.exact { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 8px 0; font-variant-numeric: tabular-nums; } .exact b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .exact .jauge, .exact small { grid-column: 1 / -1; } .exact .jauge { height: 8px; border-radius: 4px; background: var(--creux); overflow: hidden; } .exact i { display: block; height: 100%; background: var(--accent); } .exact small { font-size: 12px; color: var(--doux); } #a-ponctualite p.doux { margin-top: 10px; }
+.vols .croisement { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 2px; } .croisement .deux { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; } .vols .croisement .deux button { min-height: 40px; padding: 0 10px; font-weight: 600; background: var(--creux); }
+.eclair-ici svg { width: 12px; height: 18px; fill: var(--eclair); stroke: #2b1a00; stroke-width: 1; overflow: visible; } .eclair-ici.neuf, .e-neuf { --eclair: #ffe23d; } .eclair-ici.recent, .e-recent { --eclair: #ff9a2e; } .eclair-ici.passe, .e-passe { --eclair: #c65b4a; } .e-neuf, .e-recent, .e-passe { background: var(--eclair); border: 1px solid #2b1a0088; }
+@media (min-width: 601px) { #a-ponctualite .mesures { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .vols .croisement { grid-template-columns: 62px minmax(0, 1fr); } .croisement em { display: none; } #a-ponctualite .mesures { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+#detail .statut { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; } #detail .statut em { font-style: normal; font-weight: 800; padding: 6px 12px; border-radius: 8px; background: var(--creux); color: var(--accent); }
+#detail .statut .envol { color: var(--ok); } #detail .statut .retard { color: var(--attention); } #detail .statut .panne { color: var(--panne); }

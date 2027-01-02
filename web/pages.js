@@ -214,7 +214,7 @@ const PageCarnet = (() => {
     const meilleur = d.jours.reduce((m, x) => x[1] > m[1] ? x : m), j = d.journal;
     ajouter(tete, "p", `${d.jours.length} jour${d.jours.length > 1 ? "s" : ""} d’écoute, ${nf(Math.round(d.jours.reduce((s, x) => s + x[1], 0) / d.jours.length))} avions par jour en moyenne. Meilleure journée : ${jour(meilleur[0])}, ${nf(meilleur[1])} avions.`);
     const t = ajouter(z, "div", undefined, "tuiles");
-    for (const [n, v] of [["Avions différents", d.avions], ["Nouveaux dans le carnet", d.nouveaux], ["Passages militaires", j.militaire || 0], ["Avions rares", j.rare || 0], ["Codes d’urgence", j.urgence || 0], ["Passages de favoris", j.favori || 0], ["Vols inhabituels", j.inhabituel || 0]]) { const e = ajouter(t, "div"); ajouter(e, "strong", nf(v)); ajouter(e, "span", n); }
+    for (const [n, v] of [["Avions différents", d.avions], ["Nouveaux dans le carnet", d.nouveaux], ["Passages militaires", j.militaire || 0], ["Avions rares", j.rare || 0], ["Codes d’urgence", j.urgence || 0], ["Passages de favoris", j.favori || 0], ["Vols inhabituels", j.inhabituel || 0], ["Croisements de près", j.croisement || 0]]) { const e = ajouter(t, "div"); ajouter(e, "strong", nf(v)); ajouter(e, "span", n); }
     const cartes = (titre, l, detail, badge) => {
       if (!l.length) return;
       ajouter(z, "h2", titre);
@@ -459,6 +459,7 @@ async function pageAeroport() {
   try { d = await lireJSON("/api/aeroport"); } catch { $("a-piste").textContent = "Données indisponibles."; return; }
   if (!d.aeroport) { $("a-piste").textContent = "Aucun aéroport configuré."; return; }
   Tableau.poser($("a-horaires"), d.aeroport.oaci);
+  Ponctualite.poser($("a-ponctualite"), d.aeroport.oaci);
   const m = d.meteo, { nom: n, oaci, pistes } = d.aeroport, dernier = d.mouvements.find((x) => !(x.sens in INTERROMPUE));
   if ($("a-nom").dataset.oaci !== oaci) {
     $("a-nom").dataset.oaci = oaci;
@@ -517,6 +518,17 @@ const CATEGORIES = {
 };
 let suiteJournal, genreJournal = "", evenements = [];
 const INHABITUELS = { cercles: "Tourne en rond", quadrillage: "Allers-retours parallèles" };
+/* Deux avions passés près l'un de l'autre : chacun ouvre sa fiche. */
+function ligneCroisement(ul, e) {
+  let b;
+  try { b = JSON.parse(e.categorie); } catch { return; }
+  const li = ajouter(ul, "li", undefined, "croisement"), nomDe = (x) => x.indicatif || x.immat || x.hex.toUpperCase();
+  ajouter(li, "time", heureDe(e.debut));
+  const c = ajouter(li, "div"), deux = ajouter(c, "div", undefined, "deux");
+  for (const x of [e, b]) { const k = ajouter(deux, "button", [nomDe(x), x.type].filter(Boolean).join(" · ")); k.type = "button"; k.onclick = () => detail_(x.hex); }
+  ajouter(c, "small", `À ${nf(b.km, " km", 1)} l’un de l’autre, ${b.pieds ? `${nf(b.pieds)} ft d’écart de hauteur` : "à la même altitude"}${e.altitude === null ? "" : `, vers ${nf(e.altitude, " ft")}`}`);
+  ajouter(li, "em", "Croisement", "inhabituel");
+}
 const urgent = (e) => e.genre in URGENCES;
 function afficherJournal() {
   for (const b of document.querySelectorAll("[data-genre]")) b.setAttribute("aria-pressed", b.dataset.genre === genreJournal);
@@ -530,6 +542,7 @@ function afficherJournal() {
     ajouter(h, "span", String(x.length));
     const ul = ajouter(s, "ul");
     for (const e of x) {
+      if (e.genre === "croisement") { ligneCroisement(ul, e); continue; }
       const b = ajouter(ajouter(ul, "li"), "button");
       b.type = "button";
       ajouter(b, "time", heureDe(e.debut));
@@ -543,7 +556,7 @@ function afficherJournal() {
     }
     return s;
   }));
-  if (!l.length) ajouter($("j-jours"), "p", evenements.length ? "Rien de ce genre pour l’instant." : "Rien à signaler pour l’instant. Les avions rares, les militaires, tes favoris, les vols inhabituels et les codes d’urgence s’inscriront ici.", "vide");
+  if (!l.length) ajouter($("j-jours"), "p", evenements.length ? "Rien de ce genre pour l’instant." : "Rien à signaler pour l’instant. Les avions rares, les militaires, tes favoris, les vols inhabituels, les croisements et les codes d’urgence s’inscriront ici.", "vide");
 }
 for (const b of document.querySelectorAll("[data-genre]")) b.onclick = () => { genreJournal = b.dataset.genre; afficherJournal(); };
 async function pageJournal() {
@@ -554,6 +567,6 @@ async function pageJournal() {
   let d;
   try { d = await lireJSON("/api/journal"); } catch { $("j-note").textContent = "Journal indisponible."; return; }
   evenements = d.evenements;
-  $("j-note").textContent = "Militaires, avions rares, favoris et vols inhabituels captés par ton antenne, codes 7500, 7600 et 7700 de toutes les sources. Inhabituel : deux tours complets en 20 minutes, ou cinq lignes parallèles, au-dessus de 1 500 ft et hors planeurs. Conservé un an. Liste des avions rares : plane-alert-db.";
+  $("j-note").textContent = "Militaires, avions rares, favoris et vols inhabituels captés par ton antenne, codes 7500, 7600 et 7700 de toutes les sources. Inhabituel : deux tours complets en 20 minutes, ou cinq lignes parallèles, au-dessus de 1 500 ft et hors planeurs. Croisement : deux avions à moins de 5 km et 1 000 ft l’un de l’autre, d’après les positions reçues ; ce n’est pas forcément un incident. Conservé un an. Liste des avions rares : plane-alert-db.";
   afficherJournal();
 }

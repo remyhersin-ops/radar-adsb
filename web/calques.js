@@ -12,6 +12,7 @@ const Calques = (() => {
 
   const LISTE = {
     pluie: { nom: "Pluie en direct", detail: "Radar météo, toutes les 10 minutes", pas: 300 },
+    eclairs: { nom: "Éclairs en direct", detail: "Sur 300 km, pour le plaisir : ce n’est pas un service d’alerte", pas: 60 },
     couloirs: { nom: "Couloirs aériens", detail: "Où passent les avions captés par ton antenne", pas: 600,
       choix: [["tous", "Toutes altitudes"], ["0", "Sous 10 000 ft"], ["1", "10 000 à 25 000 ft"], ["2", "Au-dessus de 25 000 ft"]] },
     espaces: { nom: "Espaces aériens", detail: "Zones de contrôle, touche la carte pour les lire",
@@ -38,6 +39,21 @@ const Calques = (() => {
     }
     const age = Date.now() / 1000 - image.time;
     return { texte: `Pluie à ${heure(image.time)}${age > 2400 ? ", image ancienne" : ""}`, echelle: ["#dccfa8", "#88ddee", "#0099cc", "#005588", "#ffee00", "#ff7700"], bouts: ["faible", "forte"] };
+  }
+
+  /* --- Éclairs (Blitzortung, par Home Assistant) --- */
+  const ECLAIR = '<svg viewBox="0 0 12 18" aria-hidden="true"><path d="M7 0L1 10h4l-2 8 8-11H7l2-7z"/></svg>';
+  async function eclairs() {
+    const d = await lireJSON("/api/eclairs");
+    if (d.etat === "absent") return { texte: "Éclairs : pas encore reçus de ton Home Assistant" };
+    if (d.etat === "panne") throw new Error("capteur indisponible");
+    if (d.etat === "attente") { setTimeout(() => poser("eclairs", true), 4000); return { texte: "Éclairs : lecture en cours…" }; }
+    const t = Date.now() / 1000;
+    couches.eclairs?.remove();
+    couches.eclairs = L.layerGroup(d.eclairs.map(([lat, lon, quand]) => L.marker([lat, lon], { pane: "eclairs", interactive: false, keyboard: false,
+      icon: L.divIcon({ className: "eclair-ici " + (t - quand < 300 ? "neuf" : t - quand < 900 ? "recent" : "passe"), html: ECLAIR, iconSize: [12, 18], iconAnchor: [3, 18] }) })),
+      { attribution: "Éclairs Blitzortung.org et contributeurs, CC BY-SA 4.0" }).addTo(carte);
+    return d.eclairs.length ? { texte: `${nf(d.eclairs.length)} éclair${d.eclairs.length > 1 ? "s" : ""} en 30 min`, cles: [["e-neuf", "moins de 5 min"], ["e-recent", "5 à 15 min"], ["e-passe", "plus ancien"]] } : { texte: "Aucun éclair à moins de 300 km" };
   }
 
   /* --- Couloirs --- */
@@ -190,11 +206,11 @@ const Calques = (() => {
   }
 
   /* --- Mise en route --- */
-  const FAIRE = { pluie, couloirs, espaces, brouillage, portee };
+  const FAIRE = { pluie, eclairs, couloirs, espaces, brouillage, portee };
   async function poser(k, relire = false) {
     clearTimeout(minuteries[k]);
-    // La pluie d'aujourd'hui n'a pas de sens sous le trafic d'hier.
-    if (!actif(k) || (k === "pluie" && page === "replay")) {
+    // La météo d'aujourd'hui n'a pas de sens sous le trafic d'hier.
+    if (!actif(k) || ((k === "pluie" || k === "eclairs") && page === "replay")) {
       couches[k]?.remove();
       couches[k] = null;
       delete legendes[k];
@@ -228,10 +244,11 @@ const Calques = (() => {
   function ouvrir(oui) { $("choix-calques").hidden = !oui; $("calques").setAttribute("aria-expanded", oui); }
   function demarrer(avecEspaces) {
     if (!avecEspaces) delete LISTE.espaces; // le fichier embarqué est vide
-    ["pluie", "couloirs", "espaces", "brouillage", "portee"].forEach((k, i) => { const p = carte.createPane(k); p.style.zIndex = 300 + 10 * i; p.style.pointerEvents = "none"; });
+    ["pluie", "couloirs", "espaces", "brouillage", "portee", "eclairs"].forEach((k, i) => { const p = carte.createPane(k); p.style.zIndex = 300 + 10 * i; p.style.pointerEvents = "none"; });
     const gardes = (lire("calques") || "").split(","), u = $("choix-calques-liste");
     for (const [k, { nom: n, detail, choix: c, choix2 }] of Object.entries(LISTE)) {
-      const li = ajouter(u, "li"), l = ajouter(li, "label"), b = ajouter(l, "input");
+      const li = ajouter(u, "li"); li.id = "l-" + k; li.hidden = k === "eclairs" && !gardes.includes(k);
+      const l = ajouter(li, "label"), b = ajouter(l, "input");
       b.type = "checkbox"; b.id = "q-" + k; b.checked = gardes.includes(k);
       const t = ajouter(l, "span");
       ajouter(t, "b", n); ajouter(t, "small", detail);
@@ -292,5 +309,7 @@ const Calques = (() => {
     phrases.push("Les immeubles et les arbres proches ne sont pas comptés. Règle la hauteur de l’antenne au-dessus du sol pour un calcul juste.");
     note.textContent = phrases.join(" ");
   }
-  return { demarrer, zonesDe, station, page: () => { ouvrir(false); if (actif("pluie")) poser("pluie"); } };
+  /* Le calque des éclairs n'est proposé que si Home Assistant les reçoit. */
+  const proposer = (oui) => { if (oui) $("l-eclairs").hidden = false; };
+  return { demarrer, zonesDe, station, eclairs: proposer, page: () => { ouvrir(false); for (const k of ["pluie", "eclairs"]) if (actif(k)) poser(k); } };
 })();
