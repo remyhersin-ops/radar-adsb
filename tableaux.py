@@ -24,6 +24,7 @@ ACCES = Path(os.environ.get("RADAR_HOMEASSISTANT", "/etc/radar-adsb/homeassistan
 GROUPE = "radar-adsb"
 RELEVE_S, PANNE_S, DELAI_S = 120, 300, 8
 TAILLE_MAX = 4 * 1024 * 1024
+LISTE_MAX = 64 * 1024 * 1024  # toutes les entités, lues au fil de l'eau
 SUIVIS = 10               # Home Assistant numérote les aéroports suivis : rien, _2, _3…
 VIEUX_S = 3600            # au-delà, le tableau est signalé comme ancien
 PASSE_S = 3600            # un vol terminé reste affiché une heure
@@ -89,6 +90,8 @@ def lire_vol(brut, sens):
            "compagnie": texte(brut.get("airline_short")) or texte(brut.get("airline")),
            "ville": texte(brut.get("airport_city")) or texte(brut.get("airport_name")),
            "code": texte(brut.get("airport_code_iata")), "escale": texte(brut.get("airport_code_icao")), "retard_origine": None,
+           "modele": texte(brut.get("aircraft_model")), "terminal": texte(brut.get("terminal")), "porte": texte(brut.get("gate")),
+           "la_bas": [nombre(brut.get(f"time_{x}_{autre}")) for x in ("scheduled", "estimated", "real")],
            "decolle": parti, "cie": texte(brut.get("airline_icao")),
            "debut": parti or nombre(brut.get("time_estimated_departure")) or nombre(brut.get("time_scheduled_departure")),
            "fin": nombre(brut.get("time_real_arrival")) or nombre(brut.get("time_estimated_arrival")) or nombre(brut.get("time_scheduled_arrival"))}
@@ -117,18 +120,26 @@ def est_capte(vol, indicatif, immat, t):
     return bool(immat and vol["decolle"] and plaque(vol["immat"]) == plaque(immat) and debut - 600 <= t <= fin + 300)
 
 
+def decoder(brut):
+    """Une entité de la liste complète, ou None si le morceau n'en est pas une."""
+    try:
+        e = json.loads(brut.rstrip().rstrip(b",]"))
+    except ValueError:
+        return None
+    return e if isinstance(e, dict) else None
+
+
 class Client:
     def __init__(self, adresse, jeton):
         self.adresse, self.jeton = adresse, jeton
         # Réseau local : on ignore un éventuel proxy du système.
         self._ouvrir = urllib.request.build_opener(urllib.request.ProxyHandler({}), SansRedirection()).open
 
-    def etat(self, entite):
-        """L'état d'une entité, ou None si elle n'existe pas."""
-        requete = urllib.request.Request(f"{self.adresse}/api/states/{entite}", headers={"Authorization": f"Bearer {self.jeton}"})
+    def _demander(self, chemin):
+        """La réponse ouverte, ou None si elle n'existe pas."""
+        requete = urllib.request.Request(self.adresse + chemin, headers={"Authorization": f"Bearer {self.jeton}"})
         try:
-            with self._ouvrir(requete, timeout=DELAI_S) as r:
-                octets = r.read(TAILLE_MAX + 1)
+            return self._ouvrir(requete, timeout=DELAI_S)
         except urllib.error.HTTPError as e:
             e.close()
             if e.code == 404:
@@ -136,6 +147,32 @@ class Client:
             if e.code in (401, 403):
                 raise Refus("Home Assistant refuse le jeton") from None
             raise OSError(f"Home Assistant répond par l'erreur {e.code}") from None
+
+    def parcourir(self):
+        """Le texte brut de chaque entité, l'une après l'autre : la liste entière pèserait trop en mémoire."""
+        r = self._demander("/api/states")
+        if r is None:
+            return
+        with r:
+            reste, lu = b"", 0
+            while morceau := r.read(65536):
+                lu += len(morceau)
+                if lu > LISTE_MAX:
+                    raise OSError("réponse trop volumineuse")
+                *entites, reste = re.split(rb'(?=\{"entity_id": ?")', reste + morceau)
+                yield from (e for e in entites if e.startswith(b"{"))
+                if len(reste) > TAILLE_MAX:
+                    raise OSError("réponse trop volumineuse")
+            if reste.startswith(b"{"):
+                yield reste
+
+    def etat(self, entite):
+        """L'état d'une entité, ou None si elle n'existe pas."""
+        r = self._demander("/api/states/" + entite)
+        if r is None:
+            return None
+        with r:
+            octets = r.read(TAILLE_MAX + 1)
         if len(octets) > TAILLE_MAX:
             raise OSError("réponse trop volumineuse")
         etat = json.loads(octets)
@@ -171,9 +208,10 @@ class Client:
 class Tableaux:
     """Relève Home Assistant en boucle. Le fichier d'accès est relu dès qu'il change, sans redémarrage."""
 
-    def __init__(self, acces=ACCES, villes=None, garder=(), entendus=None, mouvements=None, memoire=None):
+    def __init__(self, acces=ACCES, villes=None, garder=(), entendus=None, mouvements=None, memoire=None, noter=None):
         self.acces, self.villes, self.garder = Path(acces), villes or {}, set(garder)
         self.memoire = memoire and Path(memoire)  # les vols annoncés, gardés d'un démarrage à l'autre
+        self.noter = noter  # reçoit chaque relevé, pour la ponctualité
         self.mouvements = mouvements  # les atterrissages et décollages captés à cet aéroport
         self.entendus = entendus  # les avions entendus récemment par l'antenne
         self._verrou = threading.Lock()
@@ -222,6 +260,15 @@ class Tableaux:
             except Exception as e:  # les tableaux sont facultatifs : le reste du radar continue
                 print(f"tableaux : {type(e).__name__} {e}", file=sys.stderr, flush=True)
             time.sleep(5)
+
+    def client(self):
+        """L'accès à Home Assistant pour les autres lectures, ou None s'il manque ou s'il est refusé."""
+        with self._verrou:
+            return None if self._refuse else self._client
+
+    def refuser(self, erreur):
+        with self._verrou:
+            self.etat, self.erreur, self._refuse = "panne", erreur, True
 
     def _recharger(self):
         """Vrai si l'adresse ou le jeton vient de changer."""
@@ -275,6 +322,8 @@ class Tableaux:
             self._passages = {c: v for c, v in self._passages.items() if instant(v) > t - GARDE_S}
         if suivis:
             self._retenir()
+        if self.noter:
+            self.noter(tableaux, t)
         return True
 
     def noter_captes(self, t):

@@ -7,31 +7,15 @@ import re
 import threading
 import time
 import urllib.request
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from carnet import lire_metar
+from carnet import dater, lire_metar
 
 CHAMPS = ("oaci", "iata", "nom", "ville", "pays", "lat", "lon", "altitude_ft", "fuseau")
 CODE = re.compile(r"[A-Z]{4}")
 URL = "https://api.met.no/weatherapi/tafmetar/1.0/{}.txt?icao={}"
 METEO_S, PANNE_S, MEMOIRE = 10 * 60, 60, 60
 AUTOUR_KM, AUTOUR_FT, SOL_KM = 40, 8000, 6
-
-
-def dater(m, maintenant):
-    """L'instant d'un METAR, qui ne donne que le jour du mois et l'heure UTC."""
-    if m.get("heure") is None:
-        return None
-    ici = datetime.fromtimestamp(maintenant, timezone.utc)
-    for recul in (0, 1, -1, 2):
-        j = ici - timedelta(days=recul)
-        if j.day == m["jour"]:
-            h, mn = map(int, m["heure"].split(":"))
-            if h > 23 or mn > 59:
-                return None
-            return int(j.replace(hour=h, minute=mn, second=0, microsecond=0).timestamp())
-    return None
 
 
 class Aeroports:

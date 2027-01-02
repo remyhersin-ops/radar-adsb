@@ -57,7 +57,7 @@ fi
 echo "== 4/4 Application et démarrage automatique"
 id radar-adsb >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin radar-adsb
 rm -rf "$DEST/web"
-cp -r serveur.py aeroports.py aeroports.csv.gz carnet.py calques.py relief.py recompter.py sauvegarde.py certificat.py maj.py tableaux.py web "$DEST/"
+cp -r serveur.py aeroports.py aeroports.csv.gz carnet.py calques.py relief.py recompter.py sauvegarde.py certificat.py maj.py tableaux.py maison.py ponctualite.py croisements.py web "$DEST/"
 chmod -R u=rwX,go=rX "$DEST"
 chmod 755 "$DEST/readsb" "$DEST/sauvegarde.py" "$DEST/maj.py" "$DEST/tableaux.py"
 ln -sf "$DEST/sauvegarde.py" /usr/local/bin/radar-sauvegarde

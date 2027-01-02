@@ -95,6 +95,7 @@
       <div id="f-ecran" class="ecran"></div>
       <p id="f-approche" hidden></p>
       <p id="f-zones" hidden></p>
+      <p id="f-oeil" hidden></p>
       <button type="button" id="f-cockpit">Cockpit plein écran</button>
       <div id="f-profil" hidden></div>
       <dl class="mesures" id="f-mesures"></dl>
@@ -104,6 +105,7 @@
       <details id="f-tech"><summary>Données techniques</summary><dl class="mesures" id="f-technique"></dl></details>
       <p id="f-source"></p>
     </section>
+    <details class="panneau" id="chez" hidden><summary>Chez toi</summary><div id="chez-corps"></div></details>
     <details class="panneau" id="trafic">
       <summary id="trafic-titre">Liste des avions</summary>
       <table><thead><tr>
@@ -124,7 +126,7 @@
       <ul id="insignes"></ul>
       <p>Instruments : la flèche à côté de la vitesse et de l’altitude montre leur valeur dans 10 secondes. Les cases du haut s’allument quand le pilote automatique utilise ce mode : PA (engagé), ALT (altitude maintenue), VNAV (trajectoire verticale), LNAV (route), APP (approche), TCAS (anticollision en service). Dans le cockpit, chaque losange est un avion proche, avec son écart d’altitude en centaines de pieds ; il est plein à moins de 6 NM et 1 200 ft.</p>
       <p>FL 350 veut dire niveau de vol 350, soit 35 000 pieds. Sous 5 000 pieds et près de Lesquin, l’altitude est corrigée avec la pression du jour.</p>
-      <p>Le bouton Calques ajoute sous les avions la pluie, les couloirs les plus fréquentés, les espaces aériens, le brouillage GPS et la portée de l’antenne. Couloirs : chaque case de 2 km compte les avions qui l’ont traversée. Brouillage : part des avions qui annoncent une position incertaine à plus de 185 m, sur 24 heures ; une zone sans couleur est normale, ou trop peu survolée pour le savoir. Espaces aériens : France métropolitaine, données du Service de l’Information Aéronautique à la date indiquée, non destinées à la navigation ; touche la carte pour lire leurs limites. Touche le nom d’un aéroport pour ouvrir sa page.</p>
+      <p>Le bouton Calques ajoute sous les avions la pluie, les éclairs, les couloirs les plus fréquentés, les espaces aériens, le brouillage GPS et la portée de l’antenne. Couloirs : chaque case de 2 km compte les avions qui l’ont traversée. Brouillage : part des avions qui annoncent une position incertaine à plus de 185 m, sur 24 heures ; une zone sans couleur est normale, ou trop peu survolée pour le savoir. Espaces aériens : France métropolitaine, données du Service de l’Information Aéronautique à la date indiquée, non destinées à la navigation ; touche la carte pour lire leurs limites. Touche le nom d’un aéroport pour ouvrir sa page.</p>
       <p>Un cœur marque un favori : chaque passage de l’avion ou de la compagnie est noté au Journal. Une étoile jaune marque un avion rare.</p>
       <p>Le trait devant un avion montre où il sera dans le délai choisi, à vitesse et cap constants. Le trait de couleur derrière l’avion choisi montre son chemin. En zoomant près d’un aéroport, ses pistes apparaissent : gris pour une piste en dur, vert pour l’herbe ou la terre. Fond de carte schématique, non destiné à la navigation.</p>
     </details>
@@ -148,7 +150,7 @@
 </main>
 <main id="p-journal" class="page" hidden>
   <div class="barre"><div class="segments" id="j-filtres" role="group" aria-label="Genre">
-    <button type="button" data-genre="" aria-pressed="true">Tout</button><button type="button" data-genre="urgence" aria-pressed="false">Urgences</button><button type="button" data-genre="militaire" aria-pressed="false">Militaires</button><button type="button" data-genre="rare" aria-pressed="false">Rares</button><button type="button" data-genre="favori" aria-pressed="false">Favoris</button><button type="button" data-genre="inhabituel" aria-pressed="false">Inhabituels</button>
+    <button type="button" data-genre="" aria-pressed="true">Tout</button><button type="button" data-genre="urgence" aria-pressed="false">Urgences</button><button type="button" data-genre="militaire" aria-pressed="false">Militaires</button><button type="button" data-genre="rare" aria-pressed="false">Rares</button><button type="button" data-genre="favori" aria-pressed="false">Favoris</button><button type="button" data-genre="inhabituel" aria-pressed="false">Inhabituels</button><button type="button" data-genre="croisement" aria-pressed="false">Croisements</button>
   </div></div>
   <section class="panneau" id="j-favoris" hidden><h2 id="j-favoris-titre">Tes favoris</h2><p id="j-favoris-aide"></p><ul id="j-favoris-liste"></ul></section>
   <div id="j-jours"></div>
@@ -157,6 +159,7 @@
 <main id="p-aeroport" class="page" hidden>
   <section class="panneau aero"><div id="a-rose"></div><div><h2 id="a-nom"></h2><p id="a-piste"></p><dl class="mesures" id="a-meteo"></dl><p id="a-metar"></p></div></section>
   <section class="panneau vols" id="a-horaires" data-panne="1" hidden></section>
+  <section class="panneau" id="a-ponctualite" hidden></section>
   <section class="panneau" id="a-tour"><h2>Vu de la tour <span>30 derniers jours</span></h2><div class="tour"><div><h3>Part de chaque piste</h3><div id="a-parts"></div><p id="a-parts-note"></p></div><div class="vols"><h3>Approches interrompues</h3><ul id="a-remises"></ul></div><div><h3>Changements de piste</h3><ul id="a-changements"></ul></div></div></section>
   <div class="tableaux">
     <section class="panneau vols"><h2>Arrivées captées <span id="a-nba"></span></h2><ul id="a-arrivee"></ul></section>
@@ -215,6 +218,7 @@
 <script src="/recherche.js"></script>
 <script src="/favoris.js"></script>
 <script src="/calques.js"></script>
+<script src="/ciel.js"></script>
 <script src="/tableau.js"></script>
 <script src="/aeroport.js"></script>
 <script src="/app.js"></script>

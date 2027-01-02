@@ -25,7 +25,9 @@ from urllib.parse import parse_qs, quote
 
 import aeroports
 import certificat
+import maison
 import maj
+import ponctualite
 import sauvegarde
 import tableaux
 from carnet import Carnet
@@ -59,6 +61,7 @@ FICHIERS = {
     "/navigation.js": ("web/navigation.js", "text/javascript; charset=utf-8"),
     "/calques.js": ("web/calques.js", "text/javascript; charset=utf-8"),
     "/tableau.js": ("web/tableau.js", "text/javascript; charset=utf-8"),
+    "/ciel.js": ("web/ciel.js", "text/javascript; charset=utf-8"),
     "/aeroport.js": ("web/aeroport.js", "text/javascript; charset=utf-8"),
     "/sante.js": ("web/sante.js", "text/javascript; charset=utf-8"),
     "/recherche.js": ("web/recherche.js", "text/javascript; charset=utf-8"),
@@ -678,7 +681,7 @@ def securiser(serveur, dossier):
     threading.Thread(target=veiller, daemon=True).start()
 
 
-def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racine=None, guichet=None, horaires=None):
+def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racine=None, guichet=None, horaires=None, chez=None, ponctuels=None):
     contenus = {url: ((RACINE / chemin).read_bytes(), mime)
                 for url, (chemin, mime) in FICHIERS.items()}
     if racine:  # certificat public à installer sur le téléphone ; la clé, elle, n'est jamais servie
@@ -721,13 +724,15 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                 except (KeyError, ValueError):
                     hauteur = 10
                 self._json(carnet.comparer_portee(min(200, max(1, hauteur))))
-            elif m := re.fullmatch(r"/api/terrain/([A-Z]{4})(/meteo|/tableau)?", chemin):
+            elif m := re.fullmatch(r"/api/terrain/([A-Z]{4})(/meteo|/tableau|/ponctualite)?", chemin):
                 a = terrains.fiche(m[1])
                 if a is None:
                     self._introuvable()
                 elif m[2] == "/tableau":
-                    self._json({"fuseau": a["fuseau"], **horaires.tableau((a["iata"], a["oaci"]), time.time(), fusionner(sources)["avions"])}
+                    self._json({"fuseau": a["fuseau"], "ici": {"code": a["iata"] or a["oaci"], "ville": VILLES.get(a["ville"], a["ville"]), "oaci": a["oaci"]}, **horaires.tableau((a["iata"], a["oaci"]), time.time(), fusionner(sources)["avions"])}
                                if horaires else {"etat": "absent"})
+                elif m[2] == "/ponctualite":
+                    self._json(ponctuels.resume((a["iata"], a["oaci"]), time.time()) if ponctuels else {"depuis": None})
                 elif m[2]:
                     self._json(terrains.meteo(m[1], time.time()))
                 else:
@@ -735,6 +740,11 @@ def creer_serveur(adresse, port, sources, carte, fiches=None, carnet=None, racin
                         a["nom"] = carnet.aeroport.nom  # le même nom que dans sa page
                     a["ville"] = VILLES.get(a["ville"], a["ville"])
                     self._json({"aeroport": a, "autour": aeroports.autour(a, fusionner(sources)["avions"])})
+            elif chemin == "/api/ciel":
+                t = time.time()
+                self._json({**(chez.resume(t) if chez else {}), "metar": carnet.nuages(t) if carnet else None})
+            elif chez and chemin == "/api/eclairs":
+                self._json(chez.eclairs(time.time()))
             elif chemin == "/api/station":
                 self._json(etat_station(sources, carnet))
             elif chemin.startswith(("/api/fiche/", "/api/trajet/")):
@@ -924,11 +934,13 @@ def main():
             carnet = Carnet(Path(config["dossier_donnees"]) / "carnet.db", sources, fusionner, fiches,
                             config.get("aeroport"), config.get("replay_jours", 7), config.get("carte", {}).get("centre"))
         # Les tableaux apparaissent quand « radar-homeassistant configurer » a été lancé.
-        horaires = None
+        horaires = chez = ponctuels = None
         if carnet:
+            ponctuels = ponctualite.Ponctualite(carnet._base)
             ici = aeroports.Aeroports(RACINE / "aeroports.csv.gz").fiche(carnet.aeroport.oaci) if carnet.aeroport else None
             horaires = tableaux.Tableaux(Path(args.config).with_name(tableaux.ACCES.name), VILLES, [c for c in (ici["iata"], ici["oaci"]) if c] if ici else (), carnet.entendus, carnet.passes,
-                                         Path(config["dossier_donnees"]) / "annonces.json")
+                                         Path(config["dossier_donnees"]) / "annonces.json", ponctuels.noter)
+            chez = maison.Maison(horaires)
             carnet.horaires, carnet.code_ici = horaires, ici and ici["iata"]
         # Le bouton de mise à jour n'existe que si l'installateur a préparé le code et la tâche root.
         code = Path(args.config).parent / "code-maj"
@@ -941,7 +953,7 @@ def main():
         if sur and certificat.adresse(dossier):
             try:  # sans adresse sécurisée, l'application marche quand même
                 racine = (dossier / "racine.cer").read_bytes()
-                serveur_sur = creer_serveur(config["ecoute_adresse"], sur, sources, carte, fiches, carnet, racine, guichet, horaires)
+                serveur_sur = creer_serveur(config["ecoute_adresse"], sur, sources, carte, fiches, carnet, racine, guichet, horaires, chez, ponctuels)
                 securiser(serveur_sur, dossier)
                 carte["adresse_sure"] = f"https://{certificat.adresse(dossier)}:{sur}/"
             except OSError as e:
@@ -949,7 +961,7 @@ def main():
                 if serveur_sur:
                     serveur_sur.server_close()
                 serveur_sur = racine = None
-        serveur = creer_serveur(config["ecoute_adresse"], config["ecoute_port"], sources, carte, fiches, carnet, racine, guichet, horaires)
+        serveur = creer_serveur(config["ecoute_adresse"], config["ecoute_port"], sources, carte, fiches, carnet, racine, guichet, horaires, chez, ponctuels)
     except (OSError, ValueError, KeyError, sqlite3.Error) as e:
         sys.exit(f"Démarrage impossible : {e}")
     for source in sources:
@@ -957,6 +969,7 @@ def main():
     if carnet:
         carnet.demarrer()
         horaires.demarrer()
+        chez.demarrer()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print(f"Radar ADS-B {VERSION} à l'écoute sur {config['ecoute_adresse']}:{config['ecoute_port']}", flush=True)
     if serveur_sur:

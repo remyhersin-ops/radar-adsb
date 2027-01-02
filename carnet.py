@@ -12,10 +12,11 @@ import threading
 import time
 import urllib.request
 import zlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import calques
+import croisements
 import relief
 
 PAS_S = 5             # rythme d'observation
@@ -113,6 +114,21 @@ def lire_metar(ligne):
     return m
 
 
+def dater(m, maintenant):
+    """L'instant d'un METAR, qui ne donne que le jour du mois et l'heure UTC."""
+    if m.get("heure") is None:
+        return None
+    ici = datetime.fromtimestamp(maintenant, timezone.utc)
+    for recul in (0, 1, -1, 2):
+        j = ici - timedelta(days=recul)
+        if j.day == m["jour"]:
+            h, mn = map(int, m["heure"].split(":"))
+            if h > 23 or mn > 59:
+                return None
+            return int(j.replace(hour=h, minute=mn, second=0, microsecond=0).timestamp())
+    return None
+
+
 class Aeroport:
     """Reconnaît atterrissages et décollages : avion bas, dans l'axe d'une piste, en descente ou en montée."""
 
@@ -187,6 +203,7 @@ class Carnet:
         db.close()
         self._chaleur, self._portee, self._cases = {}, {}, {}
         self._sante, self._sante_a, self._coupure, self._coupures = {}, None, None, {}
+        self._croisements = croisements.Croisements()
         self._maneges, self._brouillage_a, self._brouillage_ecrit_a = calques.Maneges(), 0, 0
         self._records_sales = set()
         self._evenements_sales, self._codes_urgence = set(), {}
@@ -470,6 +487,8 @@ class Carnet:
             if manege := self._maneges.noter(a, t):
                 self._tracer(a, manege, None, t)
         self._maneges.oublier(t)
+        for a, b, km, pieds in self._croisements.noter([a for a in locaux if self._en_vue.get(a["hex"], {}).get("t") == t], t):
+            self._croiser(a, b, km, pieds, t)
         codes = {}
         for a in tous:
             if a["squawk"] in URGENCES and a["vu_s"] <= 20 and not a["hex"].startswith("~"):
@@ -521,6 +540,29 @@ class Carnet:
         e["fin"], e["indicatif"] = int(t), a["indicatif"] or e["indicatif"]
         if km is not None and (e["km_min"] is None or km < e["km_min"]):
             e["km_min"], e["altitude"] = km, a["altitude_ft"]
+        self._evenements_sales.add(cle)
+
+    def _croiser(self, a, b, km, pieds, t):
+        """Une ligne par paire, avec l'écart au moment où les deux avions étaient le plus près."""
+        cle = a["hex"], b["hex"]
+        e = self._evenements.get(cle)
+        if e is None or t - e["fin"] > PASSAGE_S:
+            pris = {(x["hex"], x["debut"]) for x in self._evenements.values() if x["genre"] == "croisement"}
+            debut = next(d for d in range(int(t), int(t) + 100) if (a["hex"], d) not in pris)
+            f = self.fiches.identite(a)
+            e = self._evenements[cle] = {
+                "hex": a["hex"], "genre": "croisement", "debut": debut, "fin": debut, "indicatif": a["indicatif"], "immat": a["immat"] or f.get("immat"),
+                "type": a["type"] or f.get("type"), "modele": a["modele"] or f.get("modele"), "exploitant": f.get("compagnie") or f.get("proprietaire"),
+                "categorie": None, "source": "locale", "km_min": None, "altitude": None}
+            e["_ecart"] = math.inf
+            self._ecrit_a = 0
+        e["fin"] = max(e["fin"], int(t))
+        if km < e["_ecart"]:
+            g = self.fiches.identite(b)
+            e["_ecart"], e["altitude"] = km, a["altitude_ft"]
+            e["km_min"] = a["distance_nm"] * KM if a["distance_nm"] is not None else None
+            e["categorie"] = json.dumps({"hex": b["hex"], "indicatif": b["indicatif"], "immat": b["immat"] or g.get("immat"), "type": b["type"] or g.get("type"),
+                                         "km": round(km, 1), "pieds": pieds}, ensure_ascii=False, separators=(",", ":"))
         self._evenements_sales.add(cle)
 
     def _photographier(self, avions, t):
@@ -920,6 +962,14 @@ class Carnet:
     def qnh(self, t):
         """La pression du dernier METAR, si elle est encore d'actualité."""
         return self.meteo["qnh"] if self.meteo and self._meteo_a and t - self._meteo_a < 3 * 3600 else None
+
+    def nuages(self, t):
+        """Les couches de nuages du dernier METAR, s'il a moins de 90 minutes."""
+        m = self.meteo
+        quand = m and "heure" in m and dater(m, t)
+        if not quand or not -600 < t - quand < 90 * 60:
+            return None
+        return {"t": quand, "nuages": m["nuages"], "visibilite_m": m["visibilite_m"], "sol_ft": self.aeroport.altitude, "lieu": self.aeroport.nom}
 
     def tour(self, t):
         """Ce que surveille la tour : approches interrompues, changements de piste et part de chaque piste."""

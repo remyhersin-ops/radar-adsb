@@ -1,5 +1,17 @@
 [
   {
+    "version": "1.5",
+    "date": "2027-01-02",
+    "nouveautes": [
+      "Tableau des vols : touche un vol pour ouvrir sa fiche, avec la photo de l’avion, les heures prévues et réelles, le statut et la durée",
+      "Fiche avion : « À l’œil nu » estime si tu peux voir l’avion de chez toi, où regarder, ou quels nuages le cachent",
+      "Panneau « Chez toi » sous la carte : vigilance météo, pluie dans l’heure et prochains satellites visibles, dont l’ISS",
+      "Ponctualité : vols à l’heure, retard moyen et annulations par compagnie et par ville, pour chaque aéroport suivi dans ton Home Assistant",
+      "Journal : les avions qui passent à moins de 5 km et 1 000 ft l’un de l’autre",
+      "Calque des éclairs en direct, sur 300 km"
+    ]
+  },
+  {
     "version": "1.4.2",
     "date": "2027-01-02",
     "nouveautes": [

@@ -359,6 +359,9 @@ function fiche() {
   const zones = Calques.zonesDe(a);
   $("f-zones").hidden = !zones;
   if (zones && $("f-zones").textContent !== zones) $("f-zones").textContent = zones;
+  const oeil = Ciel.voir(a);
+  $("f-oeil").hidden = !oeil;
+  if ($("f-oeil").textContent !== oeil) $("f-oeil").textContent = oeil;
   mesures($("f-mesures"), [
     [enNiveau(a) ? "Niveau de vol" : (a.corrigee ?? null) === null ? "Altitude" : "Altitude corrigée", altitude(a)], ["Vitesse sol", nf(a.vitesse_kt === null ? null : a.vitesse_kt * 1.852, " km/h")], ["Distance", nf(a.km, " km", 1)],
     ["Vertical (ft/min)", nf(a.vario_ft_min)], ["Cap", nf(a.cap, "°")], ["Squawk", a.squawk || "–"],
@@ -793,6 +796,7 @@ async function demarrer() {
   Recherche.demarrer();
   Favoris.charger();
   Calques.demarrer(c.espaces);
+  Ciel.demarrer();
   let taille;
   new ResizeObserver(() => { clearTimeout(taille); taille = setTimeout(() => { if (!$("carte").offsetWidth) return; carte.invalidateSize(); Monde.borner(); if (cadree) cadrer(portee); placerEtiquettes(); }, 100); }).observe($("carte"));
   // Un zoom ou un déplacement à la main change la vue, pas la portée choisie.

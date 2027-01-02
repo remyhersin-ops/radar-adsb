@@ -6,8 +6,8 @@ const Photos = (() => {
   let file = Promise.resolve();
   async function demander(a) {
     const p = new URLSearchParams();
-    if (a.immat) p.set("reg", a.immat);
-    const r = await fetch(`https://api.planespotters.net/pub/photos/hex/${encodeURIComponent(a.hex.toUpperCase())}?${p}`, { signal: AbortSignal.timeout(8000) });
+    if (a.hex && a.immat) p.set("reg", a.immat);
+    const r = await fetch(`https://api.planespotters.net/pub/photos/${a.hex ? `hex/${encodeURIComponent(a.hex.toUpperCase())}` : `reg/${encodeURIComponent(a.immat)}`}?${p}`, { signal: AbortSignal.timeout(8000) });
     if (!r.ok) throw new Error(r.status);
     const ph = (await r.json()).photos?.[0];
     const src = ph?.thumbnail_large?.src || ph?.thumbnail?.src;
@@ -17,13 +17,14 @@ const Photos = (() => {
   return {
     /* Une demande à la fois, une seule par avion. Un échec est retenté après une minute. */
     de(a) {
-      if (a.hex.startsWith("~")) return Promise.resolve(null);
-      if (!connues.has(a.hex)) {
-        const p = file.then(() => demander(a)).catch(() => { setTimeout(() => connues.delete(a.hex), 60000); return null; });
+      const cle = a.hex || a.immat;  // un vol annoncé n'a parfois que son immatriculation
+      if (!cle || cle.startsWith("~")) return Promise.resolve(null);
+      if (!connues.has(cle)) {
+        const p = file.then(() => demander(a)).catch(() => { setTimeout(() => connues.delete(cle), 60000); return null; });
         file = p;
-        connues.set(a.hex, p);
+        connues.set(cle, p);
       }
-      return connues.get(a.hex);
+      return connues.get(cle);
     },
   };
 })();
