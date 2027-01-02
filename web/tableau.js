@@ -1,7 +1,7 @@
 "use strict";
 /* Tableau des vols d'un aéroport, lu par le radar dans Home Assistant. Sans tableau, rien ne s'affiche. */
 const Tableau = (() => {
-  const COURT = 8, RETARD_S = 15 * 60;
+  const RETARD_S = 15 * 60;
   const SENS = { arrivee: "Arrivées", depart: "Départs" };
   const heure = (t, tz) => new Date(t * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: tz });
   const jour = (t, tz) => new Date(t * 1000).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: tz }).replace(PREMIER, "1er ");
@@ -84,44 +84,40 @@ const Tableau = (() => {
   }
 
   function dessiner(z, d) {
-    const tz = d.fuseau || "UTC", choix = z._choix ||= { sens: "arrivee", tout: false, passe: false };
+    const tz = d.fuseau || "UTC", choix = z._choix ||= { sens: "arrivee", ecart: 0, touche: 0 };
     if (!d[choix.sens]) choix.sens = Object.keys(SENS).find((s) => d[s]);
     const s = d[choix.sens];
     z.replaceChildren();
-    ajouter(z, z.dataset.titre || "h2", d.passe ? "Vols des 2 derniers jours" : "Tableau des vols");
+    ajouter(z, z.dataset.titre || "h2", "Tableau des vols");
     const g = ajouter(z, "div", undefined, "segments");
     g.setAttribute("role", "group"); g.setAttribute("aria-label", "Sens");
     for (const [cle, nom] of Object.entries(SENS)) if (d[cle]) {
       const b = ajouter(g, "button", `${nom} (${d[cle].vols.length})`);
       b.type = "button"; b.dataset.sens = cle; b.setAttribute("aria-pressed", cle === choix.sens);
-      b.onclick = () => { choix.sens = cle; choix.tout = false; dessiner(z, d); z.querySelector(`[data-sens="${cle}"]`).focus(); };
+      b.onclick = () => { choix.sens = cle; choix.ecart = 0; dessiner(z, d); z.querySelector(`[data-sens="${cle}"]`).focus(); };
     }
-    // Les vols déjà passés sont en tête : la liste courte montre toujours les prochains.
-    if (d.passe) ajouter(z, "p", "Du plus récent au plus ancien." + (d.depuis < Date.now() / 1000 - 2 * 86400 ? "" : ` Annonces suivies depuis le ${jour(d.depuis, tz)} à ${heure(d.depuis, tz)} : avant, seuls les vols captés par ton antenne sont connus.`), "note");
-    const court = d.passe ? 2 * COURT : COURT + s.vols.filter((v) => v.reel || ["en_cours", "non_confirme"].includes(v.situation)).length, u = ajouter(z, "ul"), vols = choix.tout ? s.vols : s.vols.slice(0, court);
-    let avant = jour(Date.now() / 1000, tz);
-    for (const v of vols) {
-      const j = jour(v.reel || v.prevu || v.estime, tz);
-      if (j !== avant) ajouter(u, "li", j, "jour");
+    const t = Date.now() / 1000, u = document.createElement("ul"), repere = document.createElement("li"), bm = ajouter(repere, "button");
+    ajouter(z, "p", d.depuis ? "Remonte pour les 2 derniers jours, descends pour la suite." : "Remonte pour les vols passés, descends pour la suite.", "note");
+    z.append(u);
+    u.className = "fil"; u.tabIndex = 0; u.setAttribute("aria-label", SENS[choix.sens]);
+    repere.className = "maintenant"; bm.type = "button"; bm.title = "Revenir à maintenant";
+    ajouter(bm, "span", `Maintenant, ${heure(t, tz)}`);
+    if (d.depuis > t - 2 * 86400) ajouter(u, "li", `Vols annoncés suivis depuis le ${jour(d.depuis, tz)} à ${heure(d.depuis, tz)}. Avant, seuls ceux captés par ton antenne sont connus.`, "debut");
+    let avant, place = false;
+    for (const v of s.vols) {
+      const q = v.reel || v.estime || v.prevu, j = jour(q, tz);
+      if (!place && q > t) place = u.append(repere) || true;
+      if (j !== avant) ajouter(u, "li", j === jour(t, tz) ? "Aujourd’hui" : j, "jour");
       avant = j;
       u.append(ligne(v, d));
     }
-    if (!s.vols.length) vide(u, d.passe ? "Aucun vol terminé pour l’instant." : "Aucun vol annoncé pour l’instant.");
-    if (s.vols.length > court) {
-      const b = ajouter(z, "button", choix.tout ? "Réduire" : `Voir les ${s.vols.length} vols`, "suite");
-      b.type = "button";
-      b.onclick = () => { choix.tout = !choix.tout; dessiner(z, d); z.querySelector(".suite").focus(); };
-    }
-    if (d.depuis) {
-      const b = ajouter(z, "button", d.passe ? "Revenir au tableau" : "Revoir les 2 derniers jours", "suite");
-      b.type = "button"; b.dataset.passe = "";
-      b.onclick = async () => {
-        b.disabled = true; choix.passe = !d.passe; choix.tout = false;
-        await poser(z, d.ici.oaci);
-        z.querySelector("[data-passe]").disabled = false;
-        z.scrollIntoView({ block: "start" }); z.querySelector("[data-passe]").focus({ preventScroll: true });
-      };
-    }
+    if (!place) u.append(repere);
+    if (!s.vols.length) vide(u, "Aucun vol annoncé pour l’instant.");
+    // La liste s'ouvre sur maintenant, avec le dernier vol passé juste au-dessus. Le repère étant collant, on mesure son voisin.
+    const ici = () => { const p = repere.previousElementSibling; return p ? p.offsetTop : 0; };
+    bm.onclick = () => u.scrollTo({ top: ici(), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    u.scrollTop = ici() + (choix.ecart || 0);
+    u.onscroll = () => { choix.ecart = u.scrollTop - ici(); choix.touche = Date.now(); };
     if (s.vols.some((v) => v.hors)) ajouter(z, "p", "En violet : capté par ton antenne, mais absent du tableau.", "note hors");
     const note = [d.etat === "panne" ? `${d.erreur}.` : "", s.a ? `${s.ancien || d.etat === "panne" ? "Dernier relevé, peut-être dépassé" : "Relevé"} : ${jourDe(s.a) === jourDe(Date.now() / 1000) ? "" : jourDe(s.a) + " "}${heureDe(s.a)}.` : "", "Données Flightradar24, lues dans ton Home Assistant."];
     ajouter(z, "p", note.filter(Boolean).join(" "), s.ancien || d.etat === "panne" ? "note alerte" : "note");
@@ -130,9 +126,11 @@ const Tableau = (() => {
   /* Remplit la zone et renvoie vrai si un tableau existe pour cet aéroport. */
   async function poser(z, oaci) {
     let d;
-    try { d = await lireJSON(`/api/terrain/${encodeURIComponent(oaci)}/tableau${z._choix?.passe ? "?passe=1" : ""}`); } catch { return !z.hidden; }
+    try { d = await lireJSON(`/api/terrain/${encodeURIComponent(oaci)}/tableau`); } catch { return !z.hidden; }
     const utile = !!(d.arrivee || d.depart), panne = d.etat === "panne";
     z.hidden = !utile && !(panne && z.dataset.panne);
+    // Redessiner arrêterait la liste sous le doigt : ce relevé attendra le suivant.
+    if (utile && Date.now() - (z._choix?.touche || 0) < 4000 && z.querySelector(".fil")) return true;
     if (utile) dessiner(z, d);
     else if (!z.hidden) {
       z.replaceChildren();

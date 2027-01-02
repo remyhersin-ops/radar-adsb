@@ -1,5 +1,12 @@
 [
   {
+    "version": "1.7",
+    "date": "2027-01-02",
+    "nouveautes": [
+      "Tableau des vols : une seule liste, ouverte sur maintenant. Remonte pour les vols passés, sur 2 jours à Lesquin, et descends pour la suite"
+    ]
+  },
+  {
     "version": "1.6",
     "date": "2027-01-02",
     "nouveautes": [

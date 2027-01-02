@@ -1118,12 +1118,12 @@ class HomeAssistant(unittest.TestCase):
         self.regler()
         vols["departures"][:] = [depart("REPORTE", T + 7200), depart("ANNULE", T, "canceled"), depart("DEMAIN", T + 86280)]
         self.h.relever(T + 120)
-        vols["departures"].pop(1); vols["arrivals"].clear()
+        vols["departures"][1] = depart("ANNULE", T + 600, "canceled"); vols["arrivals"].clear()   # annulé, puis déplacé : une seule ligne
         self.h.relever(T + 240)
         self.h.noter_captes(T + 400)
         lire = lambda sens, t: {(v["numero"], v["prevu"] - T): v["situation"] for v in self.h.tableau(("LIL",), t)[sens]["vols"]}
         prevus = {("REPORTE", 7200): "prevu", ("DEMAIN", 86280): "prevu"}
-        self.assertEqual(lire("depart", T + 300), {("AT727", -300): "en_cours", ("DEMAIN", -120): "en_cours", **prevus})
+        self.assertEqual(lire("depart", T + 300), {("AT727", -300): "en_cours", ("DEMAIN", -120): "en_cours", ("ANNULE", 600): "annule", **prevus})
         self.assertEqual(lire("arrivee", T + 300), {("VOL", 0): "en_cours"})   # l'autre n'avait pas décollé
         self.assertEqual(lire("depart", T + 3000)[("AT727", -300)], "non_confirme")
         v = self.h.tableau(("LIL",), T + 3000)["depart"]["vols"][0]
@@ -1131,14 +1131,15 @@ class HomeAssistant(unittest.TestCase):
         captes.append({"t": T + 500, "sens": "depart", "hex": "aaaaaa", "indicatif": "AT727X", "immat": None})
         v = self.h.tableau(("LIL",), T + 3000)["depart"]["vols"][1]
         self.assertEqual((v["situation"], v["reel"], "vu" in v), ("parti", T + 500, False))
-        self.assertEqual(lire("depart", T + 12000), prevus)
-        r = self.h.tableau(("LIL",), T + 12000, [{"indicatif": "AT727X", "immat": None, "hex": "aaaaaa", "source": "locale"}], True)   # deux jours, du plus récent au plus ancien
-        self.assertEqual([(v["numero"], v["situation"], v["direct"]) for v in r["depart"]["vols"]], [("AT727", "parti", False), ("ANNULE", "annule", False), ("DEMAIN", "non_confirme", False)])
-        self.assertEqual((r["passe"], r["depuis"]), (True, T))
+        direct = [{"indicatif": "AT727X", "immat": None, "hex": "aaaaaa", "source": "locale"}]
+        r = self.h.tableau(("LIL",), T + 12000, direct)   # trop tard : cet avion, sous le même indicatif, fait un autre vol
+        self.assertEqual([(v["numero"], v["situation"], v["direct"]) for v in r["depart"]["vols"]],
+                         [("DEMAIN", "non_confirme", False), ("AT727", "parti", False), ("ANNULE", "annule", False), ("REPORTE", "prevu", False), ("DEMAIN", "prevu", False)])
+        self.assertEqual(r["depuis"], T)
         vols["departures"].clear()
         self.h.relever(T + 47 * 3600)
-        self.assertEqual(len(self.h.tableau(("LIL",), T + 47 * 3600, passe=True)["depart"]["vols"]), 3)
-        self.assertEqual(self.h.tableau(("LIL",), T + 49 * 3600, passe=True)["depart"]["vols"], [])
+        self.assertEqual(len(self.h.tableau(("LIL",), T + 47 * 3600)["depart"]["vols"]), 3)
+        self.assertEqual(self.h.tableau(("LIL",), T + 49 * 3600)["depart"]["vols"], [])
 
     def test_retarde_puis_retire(self):
         T, vols = self.T, self.etats["sensor.flightradar24_airport_departures"]["attributes"]["flights"]
