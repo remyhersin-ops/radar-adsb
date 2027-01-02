@@ -17,6 +17,12 @@ Au premier lancement, trois questions : l'adresse de `aircraft.json` sur le réc
 Les réponses restent sur la machine, dans `/etc/radar-adsb/config.json`, et sont conservées lors des mises à jour.
 La page est ouverte à tout le réseau local, sans mot de passe : ne l'expose pas sur Internet.
 
+## Ce que montrent les pages
+
+- **Carte** : l'avion choisi laisse la trace de sa dernière heure, avec son profil vertical. Sous 5 000 ft et à moins de 150 km, l'altitude est corrigée avec la pression de l'aéroport ; au-dessus, elle est donnée en niveau de vol.
+- **Carnet** : les jours de passage de chaque avion, conservés sans limite, et un bilan par mois.
+- **Aéroport** : une approche suivie d'une remontée dans les 4 minutes est une remise de gaz, ou un toucher si l'avion a été vu au sol. La part de chaque piste et ses changements portent sur 30 jours.
+
 ## Autour de moi
 
 Les distances, les cercles et la portée partent de la maison, ou de la position de l'appareil. Cette position ne quitte pas le navigateur.

@@ -38,17 +38,18 @@
         <button type="button" data-repere="maison" aria-pressed="true">Autour de la maison</button><button type="button" data-repere="moi" aria-pressed="false">Autour de moi</button>
       </div>
       <label>Portée<select id="portee"></select></label>
-      <label>Vecteurs<select id="vecteurs">
+      <button type="button" id="replier" aria-expanded="false">Filtres</button>
+      <label class="repli">Vecteurs<select id="vecteurs">
         <option value="0">Masqués</option><option value="1">1 min</option><option value="2" selected>2 min</option><option value="5">5 min</option><option value="10">10 min</option>
       </select></label>
-      <label>Trafic<select id="filtre">
+      <label class="repli">Trafic<select id="filtre">
         <option value="tous">Tous</option>
         <option value="proche">Proches (15 km)</option>
         <option value="sol">Au sol</option>
         <option value="urgence">Urgence squawk</option>
         <optgroup label="Type d’aéronef" id="types"></optgroup>
       </select></label>
-      <label>Couleurs<select id="couleurs"><option value="altitude">Altitude</option><option value="source">Source</option></select></label>
+      <label class="repli">Couleurs<select id="couleurs"><option value="altitude">Altitude</option><option value="source">Source</option></select></label>
     </div>
     <div id="lieu" role="status" hidden><p></p><div></div></div>
     <div class="zone">
@@ -71,7 +72,7 @@
       <div class="frise"><div id="r-frise" aria-hidden="true"></div><input type="range" id="r-temps" min="0" max="86400" step="10" value="0" aria-label="Heure du replay"></div>
       <p id="r-note"></p>
     </div>
-    <div class="altitudes">
+    <div class="altitudes repli">
       <div class="regle"><input type="range" id="alt-min" min="0" max="45000" step="1000" value="0" aria-label="Altitude minimale"><input type="range" id="alt-max" min="0" max="45000" step="1000" value="45000" aria-label="Altitude maximale"></div>
       <p><span id="alt-texte"></span><button type="button" id="alt-tout" hidden>Tout afficher</button></p>
     </div>
@@ -83,6 +84,7 @@
       <div id="f-alerte" class="alerte" role="alert" hidden></div>
       <div id="f-trajet" class="trajet" hidden></div>
       <div id="f-ecran"></div>
+      <div id="f-profil" hidden></div>
       <dl class="mesures" id="f-mesures"></dl>
       <div class="actions" id="f-actions"></div>
       <div id="f-identite"></div>
@@ -108,7 +110,8 @@
       <ul id="silhouettes"></ul>
       <p>Chaque famille d’appareils a sa silhouette, dont la taille suit celle du vrai avion. À côté :</p>
       <ul id="insignes"></ul>
-      <p>Le trait devant un avion montre où il sera dans le délai choisi, à vitesse et cap constants. Fond de carte schématique, non destiné à la navigation.</p>
+      <p>FL 350 veut dire niveau de vol 350, soit 35 000 pieds. Sous 5 000 pieds et près de Lesquin, l’altitude est corrigée avec la pression du jour.</p>
+      <p>Le trait devant un avion montre où il sera dans le délai choisi, à vitesse et cap constants. Le trait de couleur derrière l’avion choisi montre son chemin. Fond de carte schématique, non destiné à la navigation.</p>
     </details>
   </aside>
 </main>
@@ -116,12 +119,13 @@
   <div class="tuiles" id="c-chiffres"></div>
   <div class="barre">
     <div class="segments" role="group" aria-label="Collection">
-      <button type="button" data-vue="avions" aria-pressed="true">Avions</button><button type="button" data-vue="type" aria-pressed="false">Types</button><button type="button" data-vue="compagnie" aria-pressed="false">Compagnies</button><button type="button" data-vue="pays" aria-pressed="false">Pays</button>
+      <button type="button" data-vue="avions" aria-pressed="true">Avions</button><button type="button" data-vue="type" aria-pressed="false">Types</button><button type="button" data-vue="compagnie" aria-pressed="false">Compagnies</button><button type="button" data-vue="pays" aria-pressed="false">Pays</button><button type="button" data-vue="bilan" aria-pressed="false">Bilan</button>
     </div>
     <input type="search" id="c-recherche" placeholder="Immatriculation, type, compagnie…" aria-label="Rechercher dans le carnet">
     <button type="button" id="c-nouveaux" aria-pressed="false">Premières fois</button>
     <select id="c-tri" aria-label="Trier"><option value="derniere">Dernier passage</option><option value="premiere">Première capture</option><option value="passages">Plus de passages</option><option value="km_min">Passé le plus près</option></select>
   </div>
+  <div id="c-bilan" hidden></div>
   <p id="c-filtre" hidden><span></span><button type="button">Tout afficher</button></p>
   <ul id="c-grille" class="grille"></ul>
   <button type="button" id="c-plus" hidden>Afficher la suite</button>
@@ -135,6 +139,7 @@
 </main>
 <main id="p-aeroport" class="page" hidden>
   <section class="panneau aero"><div id="a-rose"></div><div><h2 id="a-nom"></h2><p id="a-piste"></p><dl class="mesures" id="a-meteo"></dl><p id="a-metar"></p></div></section>
+  <section class="panneau" id="a-tour"><h2>Vu de la tour <span>30 derniers jours</span></h2><div class="tour"><div><h3>Part de chaque piste</h3><div id="a-parts"></div><p id="a-parts-note"></p></div><div class="vols"><h3>Approches interrompues</h3><ul id="a-remises"></ul></div><div><h3>Changements de piste</h3><ul id="a-changements"></ul></div></div></section>
   <div class="tableaux">
     <section class="panneau vols"><h2>Arrivées <span id="a-nba"></span></h2><ul id="a-arrivee"></ul></section>
     <section class="panneau vols"><h2>Départs <span id="a-nbd"></span></h2><ul id="a-depart"></ul></section>
@@ -167,6 +172,7 @@
 <script src="/instruments.js"></script>
 <script src="/photos.js"></script>
 <script src="/repere.js"></script>
+<script src="/trace.js"></script>
 <script src="/app.js"></script>
 <script src="/pages.js"></script>
 </body>
